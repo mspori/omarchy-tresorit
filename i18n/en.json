@@ -20,6 +20,8 @@
   "tooltip.attention": "Tresorit needs attention",
   "tooltip.missing": "Tresorit isn't installed",
 
+  "error.plugin.parseFailed": "Couldn't read Tresorit's status",
+
   "time.justNow": "Just now",
   "time.minutesAgo": { "one": "%1 minute ago", "other": "%1 minutes ago" },
   "time.hoursAgo": { "one": "%1 hour ago", "other": "%1 hours ago" },

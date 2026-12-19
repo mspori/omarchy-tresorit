@@ -3,16 +3,7 @@
 # `#` starts a comment. Keep this list short: a literal key in the code is
 # always better, because the lint then checks it.
 
-# One entry per snapshot phase / bar status, seeded before the code that
-# reads them exists. Read them through a table of literal keys in Model.js
-# (see i18n/README.md, "Keys built at runtime"); the lint then checks each
-# key, and these lines can go. phase.error and phase.syncing are plurals
-# (tn(key, count).arg(…)); the other phases and all tooltips are plain (t()).
-phase.*
-tooltip.*
-
 # Seeded by T6 before any UI code exists. Delete each line once the code
 # uses the key as a literal (the lint warns when that happens).
-hero.title
 tabs.tresors
 tabs.activity

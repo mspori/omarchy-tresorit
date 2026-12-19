@@ -1,6 +1,7 @@
 // Display helpers shared by the panel and the bar: relative times, sizes,
-// file icons and paths. Pure functions, no Qt: tests/js/test_model_format.js
-// runs them in node.
+// file icons and paths, and what the hero, bar tooltip, tresor rows and
+// confirmations say. Pure functions, no Qt: tests/js/test_model_format.js
+// and tests/js/test_model_display.js run them in node.
 //
 // Every function that returns text takes the plugin's lookups as optional
 // arguments, the way the Dropbox panel's model does:
@@ -228,6 +229,493 @@ function elidePathMiddle(path, maxChars) {
   return chars.slice(0, head).join("") + "…" + chars.slice(chars.length - tail).join("")
 }
 
+// ===========================================================================
+// Display logic: what the hero, the bar tooltip, the tresor rows and the
+// confirmation dialogs say, from Service state (contracts §10, §11). The
+// view only renders the text; escaping is its job (PlainText / Safe.plain),
+// so names and paths pass through here untouched.
+
+// English for every display key, the fallback tr/trn get and what node
+// tests see. A string is a plain entry, a [one, other] pair a plural one.
+// Keep in step with en.json (tests/js/test_model_display.js checks it).
+var ENGLISH = {
+  "hero.title": "Tresorit",
+  "hero.loading": "Checking status…",
+  "hero.syncingWithErrors": "%1 · %2",
+  "hero.errorCount": ["%1 error", "%1 errors"],
+  "hero.errorUnknown": "Something went wrong",
+  "hero.syncingUnknown": "Syncing…",
+  "hero.errorsUnknown": "Some files can't sync",
+  "hero.starting": "Starting sync…",
+  "hero.stopping": "Pausing sync…",
+  "hero.signingIn": "Signing in…",
+  "hero.signingOut": "Signing out…",
+  "hero.unlinking": "Unlinking this device…",
+
+  "phase.notInstalled": "Not installed",
+  "phase.unavailable": "Can't reach Tresorit",
+  "phase.stopped": "Paused",
+  "phase.signedOut": "Signed out",
+  "phase.restricted": "Your Tresorit account is restricted. Open Tresorit to see why.",
+  "phase.error": ["%1 file can't sync", "%1 files can't sync"],
+  "phase.syncing": ["Syncing %1 file", "Syncing %1 files"],
+  "phase.idle": "Up to date",
+
+  "tooltip.idle": "Tresorit: up to date",
+  "tooltip.syncing": "Tresorit: syncing",
+  "tooltip.paused": "Tresorit: paused",
+  "tooltip.signedOut": "Tresorit: signed out",
+  "tooltip.attention": "Tresorit needs attention",
+  "tooltip.missing": "Tresorit isn't installed",
+
+  "tresor.meta": "%1 · %2",
+  "tresor.upToDate": "Up to date",
+  "tresor.syncing": "Syncing…",
+  "tresor.filesLeft": ["%1 file left", "%1 files left"],
+  "tresor.filesFailed": ["%1 file can't sync", "%1 files can't sync"],
+  "tresor.notOnDevice": "Not on this device",
+  "tresor.notSyncingIn": "Not syncing · %1",
+  "tresor.lastFolderMissing": "Last folder %1 isn't available",
+  "tresor.pendingEnabling": "Starting sync…",
+  "tresor.pendingDisabling": "Stopping sync…",
+  "tresor.pendingMoving": "Moving…",
+  "tresor.pendingForgetting": "Forgetting folder…",
+
+  "confirm.mergeTitle": "Sync into a folder that isn't empty?",
+  "confirm.mergeMessage": [
+    "%2 already contains %1 item. It stays there and will be uploaded to %3.",
+    "%2 already contains %1 items. They stay there and will be uploaded to %3."
+  ],
+  "confirm.mergeConfirm": "Sync and upload",
+  "confirm.moveTitle": "Move the sync folder?",
+  "confirm.moveMessage": "%1 will sync to %2 from now on. The old folder stays on disk with its files.",
+  "confirm.moveConfirm": "Move",
+  "confirm.forgetTitle": "Forget the last folder?",
+  "confirm.forgetMessage": "Tresorit will no longer remember %2 as the folder for %1. No files are deleted.",
+  "confirm.forgetConfirm": "Forget",
+  "confirm.signOutTitle": "Sign out of Tresorit?",
+  "confirm.signOutMessage": "Syncing stops until you sign in again. Your files stay on this device.",
+  "confirm.signOutConfirm": "Sign out",
+  "confirm.unlinkTitle": "Unlink this device?",
+  "confirm.unlinkMessage": "This device will be removed from your Tresorit account and stop syncing. Files already on this device stay where they are.",
+  "confirm.unlinkConfirm": "Unlink",
+  "confirm.genericTitle": "Continue?",
+  "confirm.genericMessage": "Tresorit needs your confirmation to go on.",
+  "confirm.genericConfirm": "Continue"
+}
+
+// Fills %1, %2, … (and Qt's %L1) in one pass, so a value that itself
+// contains "%2" or "$&" is inserted as it is.
+function fillPlaceholders(pattern, values) {
+  return String(pattern).replace(/%L?(\d+)/g, function(match, index) {
+    var value = values[Number(index) - 1]
+    return value === undefined ? match : String(value)
+  })
+}
+
+// The plugin's lookups bound together: L.t(key, [values]) for plain entries,
+// L.tn(key, count, [values]) for plural ones, where %1 is the formatted count
+// and values fill %2, %3, … Both fall back to the English above.
+function lookups(tr, trn, fmt) {
+  var t = translator(tr)
+  var tn = pluralTranslator(trn)
+  var f = formatter(fmt)
+  var bound = {
+    t: function(key, values) {
+      var english = ENGLISH[key]
+      return fillPlaceholders(t(key, typeof english === "string" ? english : undefined), values || [])
+    },
+    tn: function(key, n, values) {
+      var forms = ENGLISH[key]
+      var english = Array.isArray(forms) ? forms[n === 1 ? 0 : 1] : undefined
+      return fillPlaceholders(tn(key, n, english), [f(n)].concat(values || []))
+    },
+    // A {key, count} lookup from a key table: tn when it has a count.
+    entry: function(found) {
+      return found.count === undefined ? bound.t(found.key) : bound.tn(found.key, found.count)
+    },
+    // A key that comes from data (an error's messageKey), unfilled.
+    raw: function(key, english) {
+      return t(key, english)
+    }
+  }
+  return bound
+}
+
+function count(value) {
+  var n = Number(value)
+  return isFinite(n) && n > 0 ? Math.floor(n) : 0
+}
+
+function text(value) {
+  return value === undefined || value === null ? "" : String(value)
+}
+
+// ---------------------------------------------------------------------------
+// Phases
+
+// §11: bar icon status and colour per phase.
+var ICON_STATUS = {
+  notInstalled: "missing",
+  unavailable: "attention",
+  stopped: "paused",
+  signedOut: "signedOut",
+  restricted: "attention",
+  error: "attention",
+  syncing: "syncing",
+  idle: "idle"
+}
+
+var PHASE_TONE = {
+  notInstalled: "dim",
+  unavailable: "urgent",
+  stopped: "dim",
+  signedOut: "dim",
+  restricted: "urgent",
+  error: "urgent",
+  syncing: "foreground",
+  idle: "foreground"
+}
+
+// Whole literal keys, so tools/lint-i18n.js checks each one. phase.error and
+// phase.syncing are plurals (tn with a count), the rest plain (t).
+var PHASE_KEYS = {
+  notInstalled: "phase.notInstalled",
+  unavailable: "phase.unavailable",
+  stopped: "phase.stopped",
+  signedOut: "phase.signedOut",
+  restricted: "phase.restricted",
+  error: "phase.error",
+  syncing: "phase.syncing",
+  idle: "phase.idle"
+}
+
+var TOOLTIP_KEYS = {
+  idle: "tooltip.idle",
+  syncing: "tooltip.syncing",
+  paused: "tooltip.paused",
+  signedOut: "tooltip.signedOut",
+  attention: "tooltip.attention",
+  missing: "tooltip.missing"
+}
+
+// Service-level actions in flight (service.pendingAction) and what the hero
+// says meanwhile. Per-tresor actions show on their rows instead.
+var PENDING_ACTION_KEYS = {
+  starting: "hero.starting",
+  stopping: "hero.stopping",
+  signingIn: "hero.signingIn",
+  signingOut: "hero.signingOut",
+  unlinking: "hero.unlinking"
+}
+
+function own(table, name) {
+  return typeof name === "string" && Object.prototype.hasOwnProperty.call(table, name) ? table[name] : undefined
+}
+
+// missing | attention | paused | signedOut | syncing | idle. Before the first
+// snapshot (phase "") the plain logo ("idle"); an unknown phase needs
+// attention.
+function iconStatus(phase) {
+  if (phase === undefined || phase === null || phase === "") return "idle"
+  return own(ICON_STATUS, phase) || "attention"
+}
+
+// dim | urgent | foreground, the colour of the phase (§11).
+function phaseTone(phase) {
+  if (phase === undefined || phase === null || phase === "") return "dim"
+  return own(PHASE_TONE, phase) || "urgent"
+}
+
+// {key, count} for the phase's hero line; count only for the plural phases
+// with a known, non-zero count. Syncing or failing without one (indexing,
+// no totals) reads "Syncing…" / "Some files can't sync" instead of "0 files".
+// null for "" or an unknown phase.
+function phaseEntry(phase, totals) {
+  var key = own(PHASE_KEYS, phase)
+  if (key === undefined) return null
+  var t = totals || {}
+  if (phase === "syncing") {
+    return count(t.filesLeft) > 0 ? { key: key, count: count(t.filesLeft) } : { key: "hero.syncingUnknown", count: undefined }
+  }
+  if (phase === "error") {
+    return count(t.errors) > 0 ? { key: key, count: count(t.errors) } : { key: "hero.errorsUnknown", count: undefined }
+  }
+  return { key: key, count: undefined }
+}
+
+function tooltipEntry(phase) {
+  return { key: TOOLTIP_KEYS[iconStatus(phase)], count: undefined }
+}
+
+// ---------------------------------------------------------------------------
+// Hero and tooltip
+
+// The error the hero shows: lastError.messageKey translated, its English
+// message as the fallback. "" without an error.
+function errorText(error, L) {
+  if (!error || typeof error !== "object") return ""
+  var key = text(error.messageKey)
+  var message = text(error.message)
+  if (key !== "") {
+    var translated = text(L.raw(key, message))
+    if (translated !== "" && translated !== key) return translated
+  }
+  return message !== "" ? message : L.t("hero.errorUnknown")
+}
+
+// The hero subtitle for a Service-like object (contracts §10):
+//   { text, urgent }
+// Priority: the label of a service-level action in flight
+// (service.pendingAction) → the loading line until the first snapshot (never
+// an error then) → lastError → the phase. Syncing with failed files reads
+// "Syncing 12 files · 2 errors". An unknown phase reads like unavailable.
+function heroMeta(service, tr, trn, fmt) {
+  var s = service || {}
+  var L = lookups(tr, trn, fmt)
+
+  var pendingKey = own(PENDING_ACTION_KEYS, s.pendingAction)
+  if (pendingKey !== undefined) return { text: L.t(pendingKey), urgent: false }
+
+  var phase = text(s.phase)
+  if (phase === "" || s.hasSnapshot === false) return { text: L.t("hero.loading"), urgent: false }
+
+  var error = errorText(s.lastError, L)
+  if (error !== "") return { text: error, urgent: true }
+
+  var totals = s.totals || {}
+  if (phase === "error" && count(totals.filesLeft) > 0 && count(totals.errors) > 0) {
+    return {
+      text: L.t("hero.syncingWithErrors", [L.tn("phase.syncing", count(totals.filesLeft)), L.tn("hero.errorCount", count(totals.errors))]),
+      urgent: true
+    }
+  }
+  var entry = phaseEntry(phase, totals)
+  if (entry === null) entry = phaseEntry("unavailable", totals)
+  return { text: L.entry(entry), urgent: phaseTone(phase) === "urgent" }
+}
+
+// One line for the bar button. Before the first snapshot just "Tresorit".
+function tooltip(service, tr, trn, fmt) {
+  var s = service || {}
+  var L = lookups(tr, trn, fmt)
+  if (text(s.phase) === "") return L.t("hero.title")
+  return L.entry(tooltipEntry(s.phase))
+}
+
+// ---------------------------------------------------------------------------
+// Progress
+
+// The sync progress bar, like Dropbox's syncFileTotal: max is the largest
+// filesLeft seen in the current syncing run and value = 1 − left / max.
+// Pure: the caller keeps max and passes it back as previousMaxFilesLeft.
+// Not syncing (phase given and not "syncing"), nothing left or no count:
+// {value: -1, max: 0}, which ends the run.
+function progressValue(totals, previousMaxFilesLeft, phase) {
+  var done = { value: -1, max: 0 }
+  if (phase !== undefined && phase !== null && phase !== "syncing") return done
+  if (!totals || typeof totals !== "object") return done
+  var left = Number(totals.filesLeft)
+  if (!isFinite(left) || left <= 0) return done
+  left = Math.floor(left)
+  var previous = Number(previousMaxFilesLeft)
+  var max = isFinite(previous) && previous > left ? Math.floor(previous) : left
+  return { value: 1 - left / max, max: max }
+}
+
+// ---------------------------------------------------------------------------
+// Tresor rows
+
+function rowPending(row) {
+  return row && typeof row.pending === "string" ? row.pending : ""
+}
+
+// A row shows as synced when it is, or is about to be: enabling joins the
+// synced group, disabling leaves it, moving stays.
+function rowShowsSynced(row) {
+  var pending = rowPending(row)
+  if (pending === "enabling" || pending === "moving") return true
+  if (pending === "disabling" || pending === "forgetting") return false
+  return row.synced === true
+}
+
+function compareNames(a, b) {
+  var x = text(a.name).toLowerCase()
+  var y = text(b.name).toLowerCase()
+  var c = x.localeCompare(y)
+  if (c !== 0) return c
+  c = text(a.name).localeCompare(text(b.name))
+  if (c !== 0) return c
+  var ia = text(a.id)
+  var ib = text(b.id)
+  return ia < ib ? -1 : ia > ib ? 1 : 0
+}
+
+// {synced: [], available: []}, each sorted by name (case-insensitive, locale
+// order). Pending rows sit in the group they are moving to. A repeated id is
+// dropped (the first row is kept). The input is not changed.
+function tresorGroups(tresors) {
+  var groups = { synced: [], available: [] }
+  var rows = Array.isArray(tresors) ? tresors : []
+  var seen = {}
+  for (var i = 0; i < rows.length; i++) {
+    var row = rows[i]
+    if (!row || typeof row !== "object") continue
+    // An id shows once: the first row with it wins. Prefixed so ids like
+    // "__proto__" are ordinary keys.
+    var id = text(row.id)
+    if (id !== "") {
+      if (seen["id:" + id] === true) continue
+      seen["id:" + id] = true
+    }
+    if (rowShowsSynced(row)) groups.synced.push(row)
+    else groups.available.push(row)
+  }
+  groups.synced.sort(compareNames)
+  groups.available.sort(compareNames)
+  return groups
+}
+
+var ROW_PENDING_KEYS = {
+  enabling: "tresor.pendingEnabling",
+  disabling: "tresor.pendingDisabling",
+  moving: "tresor.pendingMoving",
+  forgetting: "tresor.pendingForgetting"
+}
+
+// The second line of a tresor row:
+//   { text, location, status, custom, urgent }
+// text is the whole line ("~/Tresorit/Documents · Up to date"); location and
+// status are its parts, so the view can elide the path and keep the status.
+// custom marks a folder outside the default location (the view shows a
+// marker, no words). Examples:
+//   ~/Tresorit/Documents · Up to date      ~/Work/Docs · 3 files left
+//   Not on this device                     Last folder ~/Old isn't available
+//   Starting sync…                         (pending rows: the label only)
+function tresorMeta(row, home, tr, trn, fmt) {
+  var r = row || {}
+  var L = lookups(tr, trn, fmt)
+  var pendingKey = own(ROW_PENDING_KEYS, rowPending(r))
+  if (pendingKey !== undefined) {
+    var label = L.t(pendingKey)
+    return { text: label, location: "", status: label, custom: false, urgent: false }
+  }
+
+  if (r.synced === true) {
+    var folder = text(r.syncPath) || text(r.linkedPath)
+    var location = shortPath(folder, home)
+    var custom = r.usesDefaultPath === false
+    var transfer = r.transfer || {}
+    var status
+    var urgent = false
+    if (count(transfer.errors) > 0) {
+      status = L.tn("tresor.filesFailed", count(transfer.errors))
+      urgent = true
+    } else if (count(transfer.filesLeft) > 0) {
+      status = L.tn("tresor.filesLeft", count(transfer.filesLeft))
+    } else if (text(transfer.status) !== "" && text(transfer.status) !== "idle") {
+      status = L.t("tresor.syncing")
+    } else {
+      status = L.t("tresor.upToDate")
+    }
+    return {
+      text: location === "" ? status : L.t("tresor.meta", [location, status]),
+      location: location,
+      status: status,
+      custom: custom,
+      urgent: urgent
+    }
+  }
+
+  var linked = text(r.linkedPath)
+  if (linked !== "") {
+    var last = shortPath(linked, home)
+    if (r.linkedPathUsable === false) {
+      var missing = L.t("tresor.lastFolderMissing", [last])
+      return { text: missing, location: "", status: missing, custom: false, urgent: false }
+    }
+    return { text: L.t("tresor.notSyncingIn", [last]), location: last, status: "", custom: r.usesDefaultPath === false, urgent: false }
+  }
+  var off = L.t("tresor.notOnDevice")
+  return { text: off, location: "", status: off, custom: false, urgent: false }
+}
+
+// The row's sync switch: {visible, checked, enabled, busy}. On/off follows
+// synced, or the target of a pending action. Enabled while the daemon runs,
+// nothing is pending, and the row allows the change. Hidden when the tresor
+// can neither be synced nor stop syncing.
+function rowSwitch(row, running) {
+  var r = row || {}
+  var pending = rowPending(r)
+  var busy = pending !== ""
+  var checked = rowShowsSynced(r)
+  var canToggle = r.canEnable === true || r.canDisable === true
+  var allowed = r.synced === true ? r.canDisable === true : r.canEnable === true
+  return {
+    visible: canToggle || busy || r.synced === true,
+    checked: checked,
+    enabled: running === true && !busy && allowed,
+    busy: busy
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Confirmations
+
+// Title, message and confirm label for service.pendingConfirmation (contracts
+// §3): {title, message, confirmLabel, destructive}; null without one. Paths
+// are shortened against home when it is given.
+function confirmationText(confirmation, tr, trn, fmt, home) {
+  if (!confirmation || typeof confirmation !== "object") return null
+  var L = lookups(tr, trn, fmt)
+  var name = text(confirmation.tresorName) || text(confirmation.tresorId)
+  var path = shortPath(text(confirmation.path), home)
+  switch (confirmation.kind) {
+  case "merge-folder":
+    return {
+      title: L.t("confirm.mergeTitle"),
+      message: L.tn("confirm.mergeMessage", count(confirmation.entryCount), [path, name]),
+      confirmLabel: L.t("confirm.mergeConfirm"),
+      destructive: false
+    }
+  case "move-folder":
+    return {
+      title: L.t("confirm.moveTitle"),
+      message: L.t("confirm.moveMessage", [name, path]),
+      confirmLabel: L.t("confirm.moveConfirm"),
+      destructive: false
+    }
+  case "forget-folder":
+    return {
+      title: L.t("confirm.forgetTitle"),
+      message: L.t("confirm.forgetMessage", [name, path]),
+      confirmLabel: L.t("confirm.forgetConfirm"),
+      destructive: false
+    }
+  case "sign-out":
+    return {
+      title: L.t("confirm.signOutTitle"),
+      message: L.t("confirm.signOutMessage"),
+      confirmLabel: L.t("confirm.signOutConfirm"),
+      destructive: false
+    }
+  case "unlink-device":
+    return {
+      title: L.t("confirm.unlinkTitle"),
+      message: L.t("confirm.unlinkMessage"),
+      confirmLabel: L.t("confirm.unlinkConfirm"),
+      destructive: true
+    }
+  default:
+    return {
+      title: L.t("confirm.genericTitle"),
+      message: L.t("confirm.genericMessage"),
+      confirmLabel: L.t("confirm.genericConfirm"),
+      destructive: false
+    }
+  }
+}
+
 if (typeof module !== "undefined") {
   module.exports = {
     plural: plural,
@@ -238,6 +726,18 @@ if (typeof module !== "undefined") {
     fileKind: fileKind,
     fileGlyph: fileGlyph,
     shortPath: shortPath,
-    elidePathMiddle: elidePathMiddle
+    elidePathMiddle: elidePathMiddle,
+    ENGLISH: ENGLISH,
+    iconStatus: iconStatus,
+    phaseTone: phaseTone,
+    phaseEntry: phaseEntry,
+    tooltipEntry: tooltipEntry,
+    heroMeta: heroMeta,
+    tooltip: tooltip,
+    progressValue: progressValue,
+    tresorGroups: tresorGroups,
+    tresorMeta: tresorMeta,
+    rowSwitch: rowSwitch,
+    confirmationText: confirmationText
   }
 }

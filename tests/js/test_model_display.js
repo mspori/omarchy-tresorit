@@ -1,0 +1,419 @@
+const assert = require("node:assert/strict")
+const Model = require("../../Model.js")
+const en = require("../../i18n/en.json")
+
+const HOME = "/home/u"
+const PHASES = ["notInstalled", "unavailable", "stopped", "signedOut", "restricted", "error", "syncing", "idle"]
+
+// Fake lookups that record what was asked, as the shell's strings.t/tn would.
+function recorder() {
+  const calls = []
+  return {
+    calls,
+    tr: (key, fallback) => { calls.push(["t", key]); return "T(" + key + ")" },
+    trn: (key, n, fallback) => { calls.push(["tn", key, n]); return "N(" + key + ":%1)" },
+    fmt: (v) => "<" + v + ">"
+  }
+}
+
+// ---------------------------------------------------------------------------
+// The English table matches en.json, key for key and form for form.
+
+for (const [key, english] of Object.entries(Model.ENGLISH)) {
+  assert.ok(key in en, key + " is in en.json")
+  if (Array.isArray(english)) {
+    assert.deepEqual(en[key], { one: english[0], other: english[1] }, key)
+  } else {
+    assert.equal(en[key], english, key)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// iconStatus / phaseTone (contracts §11)
+
+const ICON = {
+  notInstalled: "missing", unavailable: "attention", stopped: "paused", signedOut: "signedOut",
+  restricted: "attention", error: "attention", syncing: "syncing", idle: "idle"
+}
+const TONE = {
+  notInstalled: "dim", unavailable: "urgent", stopped: "dim", signedOut: "dim",
+  restricted: "urgent", error: "urgent", syncing: "foreground", idle: "foreground"
+}
+for (const phase of PHASES) {
+  assert.equal(Model.iconStatus(phase), ICON[phase], "iconStatus " + phase)
+  assert.equal(Model.phaseTone(phase), TONE[phase], "phaseTone " + phase)
+}
+assert.equal(Model.iconStatus(""), "idle")
+assert.equal(Model.iconStatus(undefined), "idle")
+assert.equal(Model.iconStatus("bogus"), "attention")
+assert.equal(Model.iconStatus("constructor"), "attention")
+assert.equal(Model.iconStatus("__proto__"), "attention")
+assert.equal(Model.phaseTone(""), "dim")
+assert.equal(Model.phaseTone("toString"), "urgent")
+
+// ---------------------------------------------------------------------------
+// phaseEntry: whole literal keys, counts only for the plural phases.
+
+for (const phase of PHASES) {
+  const entry = Model.phaseEntry(phase, { filesLeft: 4, errors: 2 })
+  assert.equal(entry.key, "phase." + phase)
+  const plural = typeof en[entry.key] === "object"
+  assert.equal(entry.count !== undefined, plural, phase + ": count iff plural")
+}
+assert.equal(Model.phaseEntry("syncing", { filesLeft: 4, errors: 2 }).count, 4)
+assert.equal(Model.phaseEntry("error", { filesLeft: 4, errors: 2 }).count, 2)
+assert.deepEqual(Model.phaseEntry("syncing", null), { key: "hero.syncingUnknown", count: undefined })
+assert.deepEqual(Model.phaseEntry("syncing", { filesLeft: 0 }), { key: "hero.syncingUnknown", count: undefined })
+assert.deepEqual(Model.phaseEntry("error", { filesLeft: 3, errors: 0 }), { key: "hero.errorsUnknown", count: undefined })
+for (const totals of [null, {}, { filesLeft: 0, errors: 0 }]) {
+  for (const phase of ["syncing", "error"]) {
+    const entry = Model.phaseEntry(phase, totals)
+    assert.equal(typeof en[entry.key], "string", phase + " without a count reads a plain entry")
+  }
+}
+assert.equal(Model.phaseEntry("", {}), null)
+assert.equal(Model.phaseEntry("hasOwnProperty", {}), null)
+
+// ---------------------------------------------------------------------------
+// heroMeta: every phase
+
+const hero = (s) => Model.heroMeta(Object.assign({ hasSnapshot: true, totals: {} }, s))
+const heroText = (s) => hero(s).text
+
+assert.deepEqual(hero({ phase: "idle" }), { text: "Up to date", urgent: false })
+assert.deepEqual(hero({ phase: "notInstalled" }), { text: "Not installed", urgent: false })
+assert.deepEqual(hero({ phase: "unavailable" }), { text: "Can't reach Tresorit", urgent: true })
+assert.deepEqual(hero({ phase: "stopped" }), { text: "Paused", urgent: false })
+assert.deepEqual(hero({ phase: "signedOut" }), { text: "Signed out", urgent: false })
+assert.deepEqual(hero({ phase: "syncing", totals: { filesLeft: 12 } }), { text: "Syncing 12 files", urgent: false })
+assert.deepEqual(hero({ phase: "error", totals: { errors: 3 } }), { text: "3 files can't sync", urgent: true })
+
+// Plural boundaries.
+assert.equal(heroText({ phase: "syncing", totals: { filesLeft: 1 } }), "Syncing 1 file")
+assert.equal(heroText({ phase: "syncing", totals: { filesLeft: 2 } }), "Syncing 2 files")
+// No count (indexing, or no totals): no "0 files", a plain line instead.
+assert.deepEqual(hero({ phase: "syncing", totals: { filesLeft: 0 } }), { text: "Syncing…", urgent: false })
+assert.equal(heroText({ phase: "syncing", totals: undefined }), "Syncing…")
+assert.equal(heroText({ phase: "syncing", totals: { filesLeft: "abc" } }), "Syncing…")
+assert.equal(heroText({ phase: "error", totals: { errors: 1 } }), "1 file can't sync")
+assert.deepEqual(hero({ phase: "error", totals: { errors: 0 } }), { text: "Some files can't sync", urgent: true })
+assert.equal(heroText({ phase: "error", totals: undefined }), "Some files can't sync")
+// Files left but no error count: not "· 0 errors".
+assert.equal(heroText({ phase: "error", totals: { filesLeft: 5, errors: 0 } }), "Some files can't sync")
+
+// Syncing with failed files: one pattern with two filled placeholders.
+assert.deepEqual(hero({ phase: "error", totals: { filesLeft: 12, errors: 2 } }),
+  { text: "Syncing 12 files · 2 errors", urgent: true })
+assert.equal(heroText({ phase: "error", totals: { filesLeft: 1, errors: 1 } }), "Syncing 1 file · 1 error")
+
+// Restricted: one friendly line; the raw CLI value is never shown.
+const RESTRICTED = "Your Tresorit account is restricted. Open Tresorit to see why."
+for (const state of ["", "Restricted", "SubscriptionExpired", "<b>x</b> %2 $&"]) {
+  assert.deepEqual(hero({ phase: "restricted", restrictionState: state }), { text: RESTRICTED, urgent: true }, "restricted " + state)
+}
+
+// Before the first snapshot: a quiet loading line, never an error.
+assert.deepEqual(Model.heroMeta({ phase: "", hasSnapshot: false }), { text: "Checking status…", urgent: false })
+assert.deepEqual(Model.heroMeta(null), { text: "Checking status…", urgent: false })
+// An unknown phase reads like unavailable.
+for (const phase of ["weird", "constructor", "__proto__"]) {
+  assert.deepEqual(hero({ phase }), { text: "Can't reach Tresorit", urgent: true }, "unknown phase " + phase)
+}
+
+// Error precedence over the phase, for every phase.
+const error = { messageKey: "error.cli.invalidTresorId", message: "The tresor doesn't exist", detail: "" }
+for (const phase of PHASES.concat(["weird"])) {
+  assert.deepEqual(hero({ phase, lastError: error, totals: { filesLeft: 3 } }),
+    { text: "The tresor doesn't exist", urgent: true }, "error over " + phase)
+}
+// Before the first snapshot: the loading line, never the error.
+assert.deepEqual(Model.heroMeta({ phase: "", hasSnapshot: false, lastError: error }), { text: "Checking status…", urgent: false })
+assert.deepEqual(Model.heroMeta({ phase: "idle", hasSnapshot: false, lastError: error }), { text: "Checking status…", urgent: false })
+assert.deepEqual(Model.heroMeta({ phase: "", lastError: error }), { text: "Checking status…", urgent: false })
+// A pending action still wins over loading.
+assert.equal(Model.heroMeta({ phase: "", hasSnapshot: false, pendingAction: "starting" }).text, "Starting sync…")
+// messageKey translated; its message is the fallback; missing both → generic.
+assert.equal(Model.heroMeta({ phase: "idle", lastError: error }, (k, f) => k === "error.cli.invalidTresorId" ? "Kein Tresor" : f).text, "Kein Tresor")
+assert.equal(Model.heroMeta({ phase: "idle", lastError: error }, (k, f) => f !== undefined ? f : k).text, "The tresor doesn't exist")
+assert.equal(Model.heroMeta({ phase: "idle", lastError: error }, (k) => k).text, "The tresor doesn't exist") // catalog without the key
+assert.equal(Model.heroMeta({ phase: "idle", lastError: { messageKey: "", message: "Plain" } }).text, "Plain")
+assert.equal(Model.heroMeta({ phase: "idle", lastError: { messageKey: "error.x" } }, (k, f) => f !== undefined ? f : k).text, "Something went wrong")
+assert.equal(Model.heroMeta({ phase: "idle", lastError: {} }).text, "Something went wrong")
+assert.equal(Model.heroMeta({ phase: "idle", lastError: { message: "<i>%1</i>" } }).text, "<i>%1</i>")
+
+// Pending action labels win over errors and the phase.
+const PENDING = {
+  starting: "Starting sync…", stopping: "Pausing sync…", signingIn: "Signing in…",
+  signingOut: "Signing out…", unlinking: "Unlinking this device…"
+}
+for (const [action, label] of Object.entries(PENDING)) {
+  assert.deepEqual(hero({ phase: "stopped", pendingAction: action, lastError: error }), { text: label, urgent: false })
+}
+assert.equal(heroText({ phase: "idle", pendingAction: "" }), "Up to date")
+assert.equal(heroText({ phase: "idle", pendingAction: "constructor" }), "Up to date")
+
+// Lookups: keys and counts reach the injected functions; numbers through fmt.
+{
+  const r = recorder()
+  const meta = Model.heroMeta({ phase: "error", hasSnapshot: true, totals: { filesLeft: 1234, errors: 5 } }, r.tr, r.trn, r.fmt)
+  assert.equal(meta.text, "T(hero.syncingWithErrors)")
+  assert.deepEqual(r.calls, [["tn", "phase.syncing", 1234], ["tn", "hero.errorCount", 5], ["t", "hero.syncingWithErrors"]])
+  const tn = (k, n) => k === "phase.syncing" ? "%1 Dateien" : k === "hero.errorCount" ? "%1 Fehler" : k
+  const t = (k, f) => k === "hero.syncingWithErrors" ? "%2 — %1" : f
+  assert.equal(Model.heroMeta({ phase: "error", totals: { filesLeft: 1234, errors: 5 } }, t, tn, (v) => v === 1234 ? "1.234" : String(v)).text,
+    "5 Fehler — 1.234 Dateien")
+}
+{
+  const r = recorder()
+  for (const phase of PHASES) Model.heroMeta({ phase, totals: phase === "error" ? { errors: 2 } : { filesLeft: 2 } }, r.tr, r.trn, r.fmt)
+  const tCalls = r.calls.filter((c) => c[0] === "t").map((c) => c[1])
+  const tnCalls = r.calls.filter((c) => c[0] === "tn").map((c) => c[1])
+  for (const key of tCalls) assert.equal(typeof en[key], "string", "t() on plain " + key)
+  for (const key of tnCalls) assert.equal(typeof en[key], "object", "tn() on plural " + key)
+  assert.deepEqual(tnCalls.sort(), ["phase.error", "phase.syncing"])
+}
+
+// ---------------------------------------------------------------------------
+// tooltip
+
+const TOOLTIP = {
+  notInstalled: "Tresorit isn't installed", unavailable: "Tresorit needs attention",
+  stopped: "Tresorit: paused", signedOut: "Tresorit: signed out", restricted: "Tresorit needs attention",
+  error: "Tresorit needs attention", syncing: "Tresorit: syncing", idle: "Tresorit: up to date"
+}
+for (const phase of PHASES) {
+  assert.equal(Model.tooltip({ phase }), TOOLTIP[phase], "tooltip " + phase)
+  assert.equal(Model.tooltipEntry(phase).key, "tooltip." + Model.iconStatus(phase))
+}
+assert.equal(Model.tooltip({ phase: "" }), "Tresorit")
+assert.equal(Model.tooltip(undefined), "Tresorit")
+{
+  const r = recorder()
+  assert.equal(Model.tooltip({ phase: "syncing" }, r.tr, r.trn, r.fmt), "T(tooltip.syncing)")
+}
+
+// ---------------------------------------------------------------------------
+// progressValue: one syncing run
+
+let run = Model.progressValue({ filesLeft: 10 }, 0, "syncing") // start
+assert.deepEqual(run, { value: 0, max: 10 })
+run = Model.progressValue({ filesLeft: 4 }, run.max, "syncing") // decrease
+assert.equal(run.max, 10)
+assert.ok(Math.abs(run.value - 0.6) < 1e-9)
+run = Model.progressValue({ filesLeft: 25 }, run.max, "syncing") // increase mid-run: new max
+assert.deepEqual(run, { value: 0, max: 25 })
+run = Model.progressValue({ filesLeft: 5 }, run.max, "syncing")
+assert.ok(Math.abs(run.value - 0.8) < 1e-9)
+assert.equal(run.max, 25)
+run = Model.progressValue({ filesLeft: 0 }, run.max, "syncing") // end
+assert.deepEqual(run, { value: -1, max: 0 })
+run = Model.progressValue({ filesLeft: 3 }, run.max, "syncing") // a new run starts fresh
+assert.deepEqual(run, { value: 0, max: 3 })
+// Not syncing, unknown or broken input: -1 and the run ends.
+assert.deepEqual(Model.progressValue({ filesLeft: 3 }, 10, "idle"), { value: -1, max: 0 })
+assert.deepEqual(Model.progressValue({ filesLeft: 3 }, 10, "error"), { value: -1, max: 0 })
+assert.deepEqual(Model.progressValue({ filesLeft: 3 }, 10, "stopped"), { value: -1, max: 0 })
+assert.deepEqual(Model.progressValue(null, 10), { value: -1, max: 0 })
+assert.deepEqual(Model.progressValue({}, 10), { value: -1, max: 0 })
+assert.deepEqual(Model.progressValue({ filesLeft: "abc" }, 10), { value: -1, max: 0 })
+assert.deepEqual(Model.progressValue({ filesLeft: -2 }, 10), { value: -1, max: 0 })
+// Without a phase the totals decide; a broken previous max starts over.
+assert.deepEqual(Model.progressValue({ filesLeft: 2 }, 8), { value: 0.75, max: 8 })
+assert.deepEqual(Model.progressValue({ filesLeft: 2 }, NaN), { value: 0, max: 2 })
+assert.deepEqual(Model.progressValue({ filesLeft: 2 }, undefined), { value: 0, max: 2 })
+assert.deepEqual(Model.progressValue({ filesLeft: "6" }, "12"), { value: 0.5, max: 12 })
+
+// ---------------------------------------------------------------------------
+// tresorGroups
+
+function row(name, extra) {
+  return Object.assign({
+    id: name, name, synced: false, syncPath: "", linkedPath: "", linkedPathUsable: false,
+    defaultPath: HOME + "/Tresorit/" + name, usesDefaultPath: true,
+    transfer: { status: "idle", filesLeft: 0, errors: 0 },
+    canEnable: true, canDisable: false, canMove: false, canForget: false, pending: ""
+  }, extra || {})
+}
+const synced = (name, extra) => row(name, Object.assign({
+  synced: true, syncPath: HOME + "/Tresorit/" + name, linkedPath: HOME + "/Tresorit/" + name,
+  linkedPathUsable: true, canEnable: false, canDisable: true, canMove: true
+}, extra || {}))
+
+const input = [
+  synced("photos"), row("Zeta"), synced("Älpler"), row("archive"), synced("Documents"),
+  row("Beta", { pending: "enabling" }), synced("Music", { pending: "disabling" }),
+  synced("Code", { pending: "moving" }), row("Old", { pending: "forgetting", linkedPath: "/x" }),
+  "junk", null, row("alpha")
+]
+const frozen = JSON.stringify(input)
+const groups = Model.tresorGroups(input)
+assert.equal(JSON.stringify(input), frozen, "input not changed")
+assert.deepEqual(groups.synced.map((r) => r.name), ["Älpler", "Beta", "Code", "Documents", "photos"])
+assert.deepEqual(groups.available.map((r) => r.name), ["alpha", "archive", "Music", "Old", "Zeta"])
+assert.strictEqual(groups.synced[1], input[5], "rows are passed through, not copied")
+// Same name in different case: stable, then by id.
+const twins = Model.tresorGroups([row("docs", { id: "c" }), row("Docs", { id: "a" }), row("docs", { id: "b" })])
+assert.deepEqual(twins.available.map((r) => r.name + "/" + r.id), ["docs/b", "docs/c", "Docs/a"])
+assert.deepEqual(Model.tresorGroups(undefined), { synced: [], available: [] })
+assert.deepEqual(Model.tresorGroups({}), { synced: [], available: [] })
+// A repeated id shows once: the first row wins, wherever it would group.
+const dupes = Model.tresorGroups([
+  synced("Docs", { id: "d" }), row("Docs copy", { id: "d" }), row("Other", { id: "o" }),
+  row("Other again", { id: "o", pending: "enabling" }), row("__proto__", { id: "__proto__" }), row("p2", { id: "__proto__" }),
+  row("NoId1", { id: "" }), row("NoId2", { id: "" })
+])
+assert.deepEqual(dupes.synced.map((r) => r.name), ["Docs"])
+assert.deepEqual(dupes.available.map((r) => r.name), ["__proto__", "NoId1", "NoId2", "Other"])
+// Markup names pass through untouched.
+const markup = Model.tresorGroups([row("<b>Bold</b>"), row("&amp;")])
+assert.deepEqual(markup.available.map((r) => r.name), ["&amp;", "<b>Bold</b>"])
+
+// ---------------------------------------------------------------------------
+// tresorMeta
+
+const meta = (r) => Model.tresorMeta(r, HOME)
+assert.deepEqual(meta(synced("Documents")), {
+  text: "~/Tresorit/Documents · Up to date", location: "~/Tresorit/Documents", status: "Up to date", custom: false, urgent: false
+})
+const custom = synced("Docs", {
+  syncPath: HOME + "/Work/Docs", linkedPath: HOME + "/Work/Docs", usesDefaultPath: false,
+  transfer: { status: "syncing", filesLeft: 3, errors: 0 }
+})
+assert.deepEqual(meta(custom), {
+  text: "~/Work/Docs · 3 files left", location: "~/Work/Docs", status: "3 files left", custom: true, urgent: false
+})
+assert.equal(meta(synced("D", { transfer: { status: "syncing", filesLeft: 1, errors: 0 } })).text, "~/Tresorit/D · 1 file left")
+assert.equal(meta(synced("D", { transfer: { status: "indexing", filesLeft: 0, errors: 0 } })).text, "~/Tresorit/D · Syncing…")
+const failing = meta(synced("D", { transfer: { status: "syncing", filesLeft: 4, errors: 1 } }))
+assert.equal(failing.text, "~/Tresorit/D · 1 file can't sync")
+assert.equal(failing.urgent, true)
+assert.equal(meta(synced("D", { transfer: { status: "idle", filesLeft: 0, errors: 2 } })).status, "2 files can't sync")
+assert.equal(meta(synced("D", { transfer: undefined })).status, "Up to date")
+// Outside home: the full path. No home: the full path too.
+assert.equal(meta(synced("Ext", { syncPath: "/run/media/u/disk/Ext", usesDefaultPath: false })).text, "/run/media/u/disk/Ext · Up to date")
+assert.equal(Model.tresorMeta(synced("Documents"), "").location, "/home/u/Tresorit/Documents")
+// Synced with no path at all: just the status.
+assert.equal(meta(synced("D", { syncPath: "", linkedPath: "" })).text, "Up to date")
+
+// Not synced.
+assert.deepEqual(meta(row("Archive")), { text: "Not on this device", location: "", status: "Not on this device", custom: false, urgent: false })
+const unusable = meta(row("Old", { linkedPath: HOME + "/Old", linkedPathUsable: false }))
+assert.equal(unusable.text, "Last folder ~/Old isn't available")
+assert.equal(unusable.urgent, false)
+const usable = meta(row("Old", { linkedPath: HOME + "/Work/Old", linkedPathUsable: true, usesDefaultPath: false }))
+assert.equal(usable.text, "Not syncing · ~/Work/Old")
+assert.equal(usable.location, "~/Work/Old")
+assert.equal(usable.custom, true)
+
+// Pending labels replace the rest.
+const PENDING_ROW = { enabling: "Starting sync…", disabling: "Stopping sync…", moving: "Moving…", forgetting: "Forgetting folder…" }
+for (const [pending, label] of Object.entries(PENDING_ROW)) {
+  assert.deepEqual(meta(synced("D", { pending })), { text: label, location: "", status: label, custom: false, urgent: false })
+}
+assert.equal(meta(synced("D", { pending: "bogus" })).text, "~/Tresorit/D · Up to date")
+
+// Markup and placeholder-looking names and paths pass through untouched.
+const evil = synced("<b>x</b>", { syncPath: HOME + "/<i>%2 $& %1</i>", usesDefaultPath: false, transfer: { status: "syncing", filesLeft: 2, errors: 0 } })
+assert.equal(meta(evil).text, "~/<i>%2 $& %1</i> · 2 files left")
+assert.equal(meta(row("x", { linkedPath: HOME + "/%1<b>", linkedPathUsable: false })).text, "Last folder ~/%1<b> isn't available")
+
+// Lookups.
+{
+  const r = recorder()
+  Model.tresorMeta(custom, HOME, r.tr, r.trn, r.fmt)
+  assert.deepEqual(r.calls, [["tn", "tresor.filesLeft", 3], ["t", "tresor.meta"]])
+  const t = (k, f) => k === "tresor.meta" ? "%2 — %1" : f
+  assert.equal(Model.tresorMeta(custom, HOME, t, undefined, (v) => "[" + v + "]").text, "[3] files left — ~/Work/Docs")
+}
+
+// ---------------------------------------------------------------------------
+// rowSwitch
+
+const sw = Model.rowSwitch
+assert.deepEqual(sw(synced("D"), true), { visible: true, checked: true, enabled: true, busy: false })
+assert.deepEqual(sw(row("A"), true), { visible: true, checked: false, enabled: true, busy: false })
+assert.deepEqual(sw(synced("D"), false), { visible: true, checked: true, enabled: false, busy: false })
+assert.deepEqual(sw(row("A"), false), { visible: true, checked: false, enabled: false, busy: false })
+assert.deepEqual(sw(row("A", { pending: "enabling" }), true), { visible: true, checked: true, enabled: false, busy: true })
+assert.deepEqual(sw(synced("D", { pending: "disabling" }), true), { visible: true, checked: false, enabled: false, busy: true })
+assert.deepEqual(sw(synced("D", { pending: "moving" }), true), { visible: true, checked: true, enabled: false, busy: true })
+assert.deepEqual(sw(row("A", { pending: "forgetting" }), true), { visible: true, checked: false, enabled: false, busy: true })
+// Neither direction allowed: hidden (unless synced or pending).
+assert.deepEqual(sw(row("A", { canEnable: false }), true), { visible: false, checked: false, enabled: false, busy: false })
+assert.deepEqual(sw(synced("D", { canDisable: false }), true), { visible: true, checked: true, enabled: false, busy: false })
+// Only the direction the row would go counts.
+assert.equal(sw(row("A", { canEnable: false, canDisable: true }), true).enabled, false)
+assert.equal(sw(row("A"), "yes").enabled, false)
+assert.deepEqual(sw(undefined, true), { visible: false, checked: false, enabled: false, busy: false })
+
+// ---------------------------------------------------------------------------
+// confirmationText
+
+const ct = (c) => Model.confirmationText(c, undefined, undefined, undefined, HOME)
+const base = { tresorId: "docs", tresorName: "Documents", path: HOME + "/Tresorit/Documents", entryCount: 0 }
+
+const merge = ct(Object.assign({}, base, { kind: "merge-folder", entryCount: 14 }))
+assert.equal(merge.title, "Sync into a folder that isn't empty?")
+assert.equal(merge.message, "~/Tresorit/Documents already contains 14 items. They stay there and will be uploaded to Documents.")
+assert.equal(merge.confirmLabel, "Sync and upload")
+assert.equal(merge.destructive, false)
+assert.equal(ct(Object.assign({}, base, { kind: "merge-folder", entryCount: 1 })).message,
+  "~/Tresorit/Documents already contains 1 item. It stays there and will be uploaded to Documents.")
+
+const move = ct(Object.assign({}, base, { kind: "move-folder", path: HOME + "/Work/Docs" }))
+assert.equal(move.title, "Move the sync folder?")
+assert.equal(move.message, "Documents will sync to ~/Work/Docs from now on. The old folder stays on disk with its files.")
+assert.equal(move.confirmLabel, "Move")
+assert.equal(move.destructive, false)
+
+const forget = ct(Object.assign({}, base, { kind: "forget-folder", path: HOME + "/Old" }))
+assert.equal(forget.title, "Forget the last folder?")
+assert.equal(forget.message, "Tresorit will no longer remember ~/Old as the folder for Documents. No files are deleted.")
+assert.ok(!/plugin/i.test(forget.message))
+assert.ok(/No files are deleted/.test(forget.message))
+assert.equal(forget.confirmLabel, "Forget")
+assert.equal(forget.destructive, false)
+
+const signOut = ct({ kind: "sign-out", tresorId: "", tresorName: "", path: "", entryCount: 0 })
+assert.equal(signOut.title, "Sign out of Tresorit?")
+assert.ok(/stops until you sign in again/.test(signOut.message))
+assert.equal(signOut.confirmLabel, "Sign out")
+assert.equal(signOut.destructive, false)
+
+const unlink = ct({ kind: "unlink-device" })
+assert.equal(unlink.title, "Unlink this device?")
+assert.ok(/removed from your Tresorit account/.test(unlink.message))
+assert.ok(/stay where they are/.test(unlink.message))
+assert.equal(unlink.confirmLabel, "Unlink")
+assert.equal(unlink.destructive, true)
+
+assert.deepEqual(ct({ kind: "something-new" }), {
+  title: "Continue?", message: "Tresorit needs your confirmation to go on.", confirmLabel: "Continue", destructive: false
+})
+assert.equal(ct(null), null)
+assert.equal(ct(undefined), null)
+// Without home the path stays absolute; without a name the id stands in.
+assert.equal(Model.confirmationText({ kind: "move-folder", tresorId: "t1", path: "/home/u/X" }).message,
+  "t1 will sync to /home/u/X from now on. The old folder stays on disk with its files.")
+// Markup and placeholders in names and paths pass through untouched.
+assert.equal(ct({ kind: "forget-folder", tresorName: "<b>%2</b>", path: "/p/$&%1" }).message,
+  "Tresorit will no longer remember /p/$&%1 as the folder for <b>%2</b>. No files are deleted.")
+// Lookups: the plural entry gets the count, everything else t().
+{
+  const r = recorder()
+  Model.confirmationText(Object.assign({}, base, { kind: "merge-folder", entryCount: 3 }), r.tr, r.trn, r.fmt, HOME)
+  assert.deepEqual(r.calls, [["t", "confirm.mergeTitle"], ["tn", "confirm.mergeMessage", 3], ["t", "confirm.mergeConfirm"]])
+  const tn = () => "%3: %1 Einträge in %2"
+  assert.equal(Model.confirmationText(Object.assign({}, base, { kind: "merge-folder", entryCount: 3 }), undefined, tn, (v) => "drei", HOME).message,
+    "Documents: drei Einträge in ~/Tresorit/Documents")
+}
+{
+  // Every kind uses only keys of the right type.
+  const r = recorder()
+  for (const kind of ["merge-folder", "move-folder", "forget-folder", "sign-out", "unlink-device", "x"]) {
+    Model.confirmationText(Object.assign({}, base, { kind }), r.tr, r.trn, r.fmt)
+  }
+  for (const c of r.calls) assert.equal(typeof en[c[1]], c[0] === "t" ? "string" : "object", c.join(" "))
+}
+
+console.log("test_model_display: ok")

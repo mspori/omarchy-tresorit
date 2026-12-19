@@ -1,0 +1,258 @@
+"""Error catalog: every CLI and plugin error as a stable message key.
+
+Each error the helper reports carries a `code` (the CLI's `CLI…` code or a
+`plugin.<name>` code), a `message_key` the UI translates through
+`i18n/en.json`, an English `message` fallback and a `detail` for logs (the
+trimmed raw description, a path, an unknown code). See contracts §6.
+
+Keys follow contracts §6: `CLIInvalidTresorId` -> `error.cli.invalidTresorId`,
+`plugin.timeout` -> `error.plugin.timeout`. Unknown CLI codes map to
+`error.cli.unknown` and unknown plugin codes to `error.plugin.unknown`; the code
+itself always stays in `code`.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from .cli import CliError
+
+__all__ = [
+    "CLI_ERRORS",
+    "CLI_UNKNOWN",
+    "DETAIL_MAX",
+    "PLUGIN_ERRORS",
+    "PLUGIN_UNKNOWN",
+    "PluginError",
+    "all_message_keys",
+    "cli_message_key",
+    "from_cli_error",
+    "lookup",
+    "trim_detail",
+]
+
+DETAIL_MAX = 300
+
+CLI_UNKNOWN = ("error.cli.unknown", "Something went wrong in Tresorit. Try again.")
+PLUGIN_UNKNOWN = ("error.plugin.unknown", "Something went wrong. Try again.")
+
+
+def cli_message_key(code: str) -> str:
+    """`CLIInvalidTresorId` -> `error.cli.invalidTresorId`."""
+    name = code[3:] if code.startswith("CLI") else code
+    return "error.cli." + name[:1].lower() + name[1:]
+
+
+def _cli(code: str, english: str) -> tuple[str, tuple[str, str]]:
+    return code, (cli_message_key(code), english)
+
+
+def _plugin(name: str, english: str) -> tuple[str, tuple[str, str]]:
+    return "plugin." + name, ("error.plugin." + name, english)
+
+
+# CLI code -> (message key, English). Every code in contracts §6; the names
+# were checked against the binary (`CLINotLoggedIn` is stored split, as
+# `CLINotLo` + `ggedIn`, so `strings` shows it truncated).
+CLI_ERRORS: dict[str, tuple[str, str]] = dict([
+    _cli(
+        "CLIAdminModeNotAllowed",
+        "Your account can't use admin features. Ask your Tresorit administrator for access.",
+    ),
+    _cli("CLIAlreadyLoggedIn", "You're already signed in to Tresorit."),
+    _cli("CLIAlreadySynced", "This tresor is already syncing."),
+    _cli(
+        "CLIAmbiguousTresorId",
+        "More than one tresor has this name. Refresh the list and try again.",
+    ),
+    _cli("CLIBadPasswordOrEmail", "Wrong email address or password. Check them and try again."),
+    _cli(
+        "CLICantSyncTresor",
+        "Tresorit can't sync this tresor to that folder. Choose a different folder.",
+    ),
+    _cli("CLIDaemonNotRunning", "Tresorit is paused. Resume it and try again."),
+    _cli(
+        "CLIFileAlreadyExists",
+        "Something with this name is already there. Choose a different folder.",
+    ),
+    _cli(
+        "CLIForbiddenByPolicy",
+        "Your company's Tresorit settings don't allow this. Ask your administrator if you need it.",
+    ),
+    _cli(
+        "CLIInvalidDriveMountPath",
+        "Tresorit Drive can't use this folder. Choose a different folder.",
+    ),
+    _cli("CLIInvalidSyncPath", "Tresorit can't sync to this folder. Choose a different folder."),
+    _cli("CLIInvalidTresorId", "This tresor no longer exists."),
+    _cli("CLIInvalidTwoFactor", "The verification code is wrong or has expired. Enter a new code."),
+    _cli(
+        "CLIModalNotification",
+        "Tresorit needs your attention. Open the Tresorit app to continue.",
+    ),
+    _cli("CLINotInAdminMode", "Only a Tresorit administrator can do this."),
+    _cli("CLINotLoggedIn", "You're signed out of Tresorit. Sign in and try again."),
+    _cli("CLIRegistrationRequired", "Finish setting up your Tresorit account, then sign in again."),
+    _cli(
+        "CLISsoEmailChanged",
+        "The email address for your company sign-in has changed. Sign in again with the new address.",
+    ),
+    _cli("CLISsoUnavailable", "Company sign-in isn't available right now. Try again later."),
+    _cli("CLITargetUserIsAlreadyTresorMember", "This person is already a member of this tresor."),
+    _cli(
+        "CLITargetUserIsAlreadyTresorMemberInWrongState",
+        "This person is already invited to this tresor but hasn't accepted yet.",
+    ),
+    _cli(
+        "CLITooManyDevices",
+        "Your account has reached its device limit. Remove a device in Tresorit and try again.",
+    ),
+    _cli("CLITresorNotSynced", "This tresor isn't syncing. Sync it first, then try again."),
+    _cli(
+        "CLIUserRestricted",
+        "Your Tresorit account is restricted. Open the Tresorit app to see why.",
+    ),
+    _cli("CLIVersionMismatch", "Tresorit needs an update. Update it and try again."),
+])
+
+# `plugin.<name>` code -> (message key, English). Helper-side failures.
+PLUGIN_ERRORS: dict[str, tuple[str, str]] = dict([
+    # Running tresorit-cli (cli.py).
+    _plugin("notInstalled", "Tresorit isn't installed. Install Tresorit and try again."),
+    _plugin("cliNotRunnable", "Tresorit couldn't be opened. Reinstall Tresorit and try again."),
+    _plugin("timeout", "Tresorit didn't answer in time. Try again."),
+    _plugin(
+        "indeterminate",
+        "Tresorit didn't answer in time. Check whether the change went through before you try again.",
+    ),
+    _plugin(
+        "parseFailed",
+        "This plugin didn't understand Tresorit's answer. Update Tresorit and the plugin, then try again.",
+    ),
+    # Account and daemon state.
+    _plugin("daemonStopped", "Tresorit is paused. Resume it and try again."),
+    _plugin("signedOut", "You're signed out of Tresorit. Sign in and try again."),
+    _plugin(
+        "accountChanged",
+        "You're now signed in to a different Tresorit account. Check the list and try again.",
+    ),
+    # Tresors.
+    _plugin("tresorNotFound", "This tresor no longer exists."),
+    _plugin("alreadySynced", "This tresor is already syncing."),
+    _plugin("notSynced", "This tresor isn't syncing. Sync it first, then try again."),
+    # Plugin state file.
+    _plugin("stateUnavailable", "This plugin couldn't read its saved data. Try again."),
+    _plugin(
+        "stateWriteFailed",
+        "This plugin couldn't save its data. Check that your disk isn't full, then try again.",
+    ),
+    # Sync folders (paths.py).
+    _plugin("pathInvalid", "This folder path isn't valid. Choose a different folder."),
+    _plugin("pathNotAbsolute", "Enter the full folder path, starting with / or ~."),
+    _plugin("pathMissing", "This folder doesn't exist. Choose a different folder."),
+    _plugin("pathNotDirectory", "This isn't a folder. Choose a folder instead."),
+    _plugin(
+        "pathNotWritable",
+        "You don't have permission to use this folder. Choose a different folder.",
+    ),
+    _plugin(
+        "pathRootOrHome",
+        "You can't sync your whole home folder or disk. Choose a folder inside your home folder.",
+    ),
+    _plugin(
+        "pathSystem",
+        "This is a system folder or a whole drive, so it can't be used for syncing. Choose a different folder.",
+    ),
+    _plugin(
+        "pathInDrive",
+        "Sync folders can't be inside Tresorit Drive or contain it. Choose a different folder.",
+    ),
+    _plugin(
+        "pathOverlapsSynced",
+        "This folder is inside, or contains, a folder another tresor syncs to. Choose a different folder.",
+    ),
+    _plugin(
+        "pathOverlapsRemembered",
+        "This folder is inside, or contains, a folder another tresor used before. Choose a different folder.",
+    ),
+    _plugin(
+        "pathOverlapsSyncRoot",
+        "This folder contains your Tresorit folder. Choose a different folder.",
+    ),
+    _plugin(
+        "pathSameAsCurrent",
+        "This tresor already syncs to this folder. Choose a different folder to move it to.",
+    ),
+    _plugin(
+        "syncRootInvalid",
+        "Your Tresorit folder can't be used. Choose a different one in the plugin settings.",
+    ),
+    _plugin(
+        "rollbackFailed",
+        "The change failed and couldn't be fully undone. Check the tresor's folder before you try again.",
+    ),
+    _plugin("unknown", PLUGIN_UNKNOWN[1]),
+])
+
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]+")
+_SPACES = re.compile(r"\s+")
+
+
+def trim_detail(text: str, limit: int = DETAIL_MAX) -> str:
+    """One line, control characters removed, at most `limit` characters."""
+    line = _SPACES.sub(" ", _CONTROL.sub(" ", text or "")).strip()
+    if len(line) > limit:
+        line = line[: limit - 1].rstrip() + "…"
+    return line
+
+
+def lookup(code: str) -> tuple[str, str]:
+    """(message key, English) for a CLI or plugin code; unknown codes fall back."""
+    if code in CLI_ERRORS:
+        return CLI_ERRORS[code]
+    if code in PLUGIN_ERRORS:
+        return PLUGIN_ERRORS[code]
+    return PLUGIN_UNKNOWN if code.startswith("plugin.") else CLI_UNKNOWN
+
+
+class PluginError(Exception):
+    """An error the helper reports to the UI (contracts §3 `error`).
+
+    `code` is the CLI or `plugin.*` code, `message_key` its i18n key,
+    `message` the English text and `detail` a trimmed single line for logs.
+    """
+
+    def __init__(self, code: str, detail: str = "") -> None:
+        self.code = code
+        self.message_key, self.message = lookup(code)
+        self.detail = trim_detail(detail)
+        super().__init__(self.message)
+
+    def to_json(self) -> dict[str, Any]:
+        """The envelope's `error` object."""
+        return {
+            "code": self.code,
+            "messageKey": self.message_key,
+            "message": self.message,
+            "detail": self.detail,
+        }
+
+
+def from_cli_error(error: CliError) -> PluginError:
+    """Map a parsed CLI error (or a `plugin.*` error from `cli.run`)."""
+    code = error.code
+    description = trim_detail(error.description)
+    if code in CLI_ERRORS or code in PLUGIN_ERRORS:
+        return PluginError(code, description)
+    # Unknown: keep the code in `detail` too, so logs show it beside the text.
+    return PluginError(code, ": ".join(part for part in (code, description) if part))
+
+
+def all_message_keys() -> list[str]:
+    """Every key the helper can emit, sorted (for `--list-message-keys`)."""
+    keys = {key for key, _ in CLI_ERRORS.values()}
+    keys.update(key for key, _ in PLUGIN_ERRORS.values())
+    keys.add(CLI_UNKNOWN[0])
+    keys.add(PLUGIN_UNKNOWN[0])
+    return sorted(keys)

@@ -17,6 +17,8 @@ import os
 from collections.abc import Mapping
 from pathlib import Path
 
+from .errors import PLUGIN_ERRORS, PluginError
+
 __all__ = [
     "PathPolicyError",
     "SYSTEM_DIRS",
@@ -27,21 +29,12 @@ __all__ = [
     "validate_sync_root",
 ]
 
-# Plugin error code -> English text. The codes come from the T10 catalog
-# (contracts §6); `plugin.pathSystem` and `plugin.pathOverlapsSyncRoot` are new
-# here and still need adding there.
+# Plugin error code -> English text for the path codes, from the error
+# catalog (tresorit_helper/errors.py), which owns the text and the i18n keys.
 MESSAGES: dict[str, str] = {
-    "plugin.pathInvalid": "This folder path isn't valid.",
-    "plugin.pathNotAbsolute": "Choose a full folder path.",
-    "plugin.pathMissing": "This folder doesn't exist.",
-    "plugin.pathNotDirectory": "This isn't a folder.",
-    "plugin.pathNotWritable": "You don't have permission to use this folder. Choose another one.",
-    "plugin.pathRootOrHome": "Choose a dedicated folder, not your home folder or the whole disk.",
-    "plugin.pathSystem": "This is a system folder or a whole drive. Choose a folder inside it.",
-    "plugin.pathInDrive": "Sync folders can't be inside Tresorit Drive, or contain it.",
-    "plugin.pathOverlapsSynced": "This folder overlaps a folder another tresor syncs to.",
-    "plugin.pathOverlapsRemembered": "This folder overlaps a folder another tresor used before.",
-    "plugin.pathOverlapsSyncRoot": "This folder holds your Tresorit folders. Choose a folder inside it or elsewhere.",
+    code: english
+    for code, (_key, english) in PLUGIN_ERRORS.items()
+    if code.startswith("plugin.path")
 }
 
 # Resolved top-level locations nothing may sync into. `/lib*` is matched by
@@ -80,19 +73,13 @@ PATH_MAX = 4096
 PathInput = str | os.PathLike[str]
 
 
-class PathPolicyError(ValueError):
+class PathPolicyError(PluginError, ValueError):
     """A folder failed the sync-path policy.
 
-    `code` is a `plugin.*` error code, `message_key` its i18n key and
-    `message` the English text. `detail` is the offending path, for logs.
+    A `PluginError` (`code` is a `plugin.path*` code, `message_key` its i18n
+    key, `message` the English text) and, for older callers, a `ValueError`.
+    `detail` is the offending path, for logs.
     """
-
-    def __init__(self, code: str, detail: str = "") -> None:
-        self.code = code
-        self.message_key = "error." + code
-        self.message = MESSAGES.get(code, "This folder can't be used.")
-        self.detail = detail
-        super().__init__(self.message)
 
 
 # --- comparisons -----------------------------------------------------------

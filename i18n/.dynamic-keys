@@ -20,3 +20,9 @@ time.justNow
 time.minutesAgo
 time.hoursAgo
 time.daysAgo
+
+# Error keys the helper sends back (tresorit_helper/errors.py). Remove these
+# two lines once helper.py --list-message-keys exists (T11): the lint then
+# checks every key the helper can emit and counts them as used.
+error.cli.*
+error.plugin.*

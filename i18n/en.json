@@ -44,5 +44,11 @@
   "time.justNow": "Just now",
   "time.minutesAgo": { "one": "%1 minute ago", "other": "%1 minutes ago" },
   "time.hoursAgo": { "one": "%1 hour ago", "other": "%1 hours ago" },
-  "time.daysAgo": { "one": "%1 day ago", "other": "%1 days ago" }
+  "time.daysAgo": { "one": "%1 day ago", "other": "%1 days ago" },
+  "notify.syncErrors": { "one": "Tresorit can't sync %1 file", "other": "Tresorit can't sync %1 files" },
+  "notify.syncErrorsBody": "Open the Tresorit panel to see what went wrong.",
+  "notify.restricted": "Your Tresorit account is restricted",
+  "notify.restrictedBody": "Tresorit says: %1",
+  "notify.signedOut": "You were signed out of Tresorit",
+  "notify.signedOutBody": "Sign in again to keep your files in sync."
 }

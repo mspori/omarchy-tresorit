@@ -1,6 +1,8 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import qs.Commons as Commons
+import "ui/NotificationRules.js" as NotificationRules
 
 // Tresorit state for the panel: reads the settings, polls the helper's
 // `status` command and applies its schema 3 snapshot (contracts §4, §10).
@@ -10,8 +12,10 @@ import Quickshell.Io
 // `drive.pending` until a snapshot shows the result.
 //
 // Every state property below is read-only for the UI by convention: only
-// this file writes them. Confirmations and notifications are added by T32
-// and T35. Activity-tab polling (`activity`, `recent`) is below (T33).
+// this file writes them. Confirmations are added by T32. Activity-tab
+// polling (`activity`, `recent`) is below (T33). Desktop notifications
+// (T35) follow each applied snapshot; the rules are in
+// ui/NotificationRules.js.
 Item {
   id: root
 
@@ -53,6 +57,10 @@ Item {
   // Starts another app from an argument list (never a shell string). Tests
   // replace it with a function that records the argv instead.
   property var launcher: function (argv) { Quickshell.execDetached(argv) }
+
+  // A sign-out within this long after signOut()/unlinkDevice() was asked for
+  // is the user's own, so it doesn't notify.
+  property int userSignOutWindowMs: 120000
 
   // Activity tab polling (contracts §5): the cheap `activity` command every
   // activityIntervalMs while the tab is visible, and `recent` when it opens,
@@ -144,6 +152,10 @@ Item {
   property int _activityRunGeneration: -1
   property int _recentRunGeneration: -1
   property bool _statusTimedOut: false
+  // NotificationRules memory: each event's last known condition.
+  property var _notifyMemory: null
+  // Date.now() when signOut()/unlinkDevice() was last queued; 0 = never.
+  property real _userSignOutAt: 0
 
   // Snapshot values before optimistic overrides.
   property string _snapshotPhase: ""
@@ -422,6 +434,7 @@ Item {
     _reconcileOptimistic()
     _expirePendingConfirmation()
     hasSnapshot = true
+    _notify(snapshot)
 
     if (snapshot.error && typeof snapshot.error === "object")
       setStatusError(helperError(snapshot.error, stderr))
@@ -794,6 +807,7 @@ Item {
   }
 
   function _launchAction(action) {
+    _markUserSignOut(action)
     _currentAction = action
     _actionActive = true
     _actionStarted = false
@@ -813,6 +827,7 @@ Item {
     const action = _currentAction
     const stdout = String(actionStdout.text || "")
     const stderr = String(actionStderr.text || "")
+    _markUserSignOut(action)
     _currentAction = null
     _actionActive = false
     if (action) applyEnvelope(action, stdout, stderr)
@@ -834,6 +849,7 @@ Item {
   function _actionHung() {
     if (!_actionActive || !actionProcess.running) return
     const action = _currentAction
+    _markUserSignOut(action)
     _actionKilling = true
     _currentAction = null
     _actionActive = false
@@ -974,8 +990,12 @@ Item {
   }
 
   // Drops the pending confirmation and any optimistic state of its action.
+  // A cancelled sign-out or unlink didn't happen, so a later sign-out
+  // is no longer the user's own (notifications, T35).
   function cancelPending() {
     if (_confirmAction) _updateOptimistic("owner", _confirmAction.id)
+    if (_confirmAction && (_confirmAction.command === "logout" || _confirmAction.command === "unlink"))
+      _userSignOutAt = 0
     _confirmAction = null
     pendingConfirmation = null
   }
@@ -1070,11 +1090,51 @@ Item {
   }
 
   function signOut() {
-    return _request({ command: "logout" })
+    const queued = _request({ command: "logout" })
+    if (queued) _userSignOutAt = Date.now()
+    return queued
   }
 
   function unlinkDevice() {
-    return _request({ command: "unlink", needsKey: true })
+    const queued = _request({ command: "unlink", needsKey: true })
+    if (queued) _userSignOutAt = Date.now()
+    return queued
+  }
+
+  // ---- desktop notifications (T35, contracts §14) ------------------------
+  Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
+
+  // A logout/unlink run can start long after it was asked for (it may wait
+  // for a confirmation), so the window restarts when it starts and when it
+  // ends, not only when it was requested.
+  function _markUserSignOut(action) {
+    if (action && (action.command === "logout" || action.command === "unlink"))
+      _userSignOutAt = Date.now()
+  }
+
+  function _signOutByUser() {
+    const own = function (action) {
+      return !!action && (action.command === "logout" || action.command === "unlink")
+    }
+    if (own(_currentAction) || own(_queuedAction)) return true
+    return _userSignOutAt > 0 && Date.now() - _userSignOutAt < userSignOutWindowMs
+  }
+
+  // Runs the rules on an applied snapshot and sends what they return. The
+  // argv goes to the launcher as a list, never through a shell.
+  function _notify(snapshot) {
+    const result = NotificationRules.evaluate(_notifyMemory, snapshot, {
+      enabled: notifications,
+      userCaused: { signedOut: _signOutByUser() }
+    })
+    _notifyMemory = result.memory
+    for (let i = 0; i < result.events.length; i++) {
+      const argv = NotificationRules.buildArgv(result.events[i],
+        function (key) { return strings.t(key) },
+        function (key, count) { return strings.tn(key, count) },
+        function (n) { return Commons.I18n.formatNumber(n) })
+      if (argv) _launch(argv)
+    }
   }
 
   // ---- launchers (contracts §14) -----------------------------------------

@@ -301,7 +301,7 @@ TestCase {
 
   Component {
     id: serviceComponent
-    Service {}
+    TestService {}
   }
 
   Component {

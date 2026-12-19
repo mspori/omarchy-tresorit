@@ -407,7 +407,11 @@ TestCase {
 
   function test_account_change_never_shows_old_rows(done) {
     var log = newLog()
-    makeService({ helperCommand: fake(log, "idle.json", "activity-6.json", "recent-truncated.json") })
+    // The sign-out below comes from a snapshot, not from signOut(), so the
+    // Service sends a "signed out" notification: record it, never launch it.
+    var launches = []
+    makeService({ helperCommand: fake(log, "idle.json", "activity-6.json", "recent-truncated.json"),
+                  launcher: function (argv) { launches.push(argv) } })
     waitFor(loaded, done, function () {
       service.panelOpen = true
       service.activityVisible = true
@@ -430,6 +434,8 @@ TestCase {
             Assert.equal(service.recentFiles[0].tresorName, "Archive")
             Assert.equal(service.activeFiles[0].tresorName, "Archive")
             Assert.equal(seen.count, 0, "no row of the old account showed after sign-out")
+            Assert.equal(launches.length, 1, "only the signed-out notification")
+            Assert.equal(launches[0][0], "omarchy-notification-send")
             done()
           })
         })
@@ -692,7 +698,7 @@ TestCase {
 
   Component {
     id: serviceComponent
-    Service {}
+    TestService {}
   }
 
   Component {

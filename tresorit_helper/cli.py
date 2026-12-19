@@ -15,11 +15,19 @@ CLI errors arrive as a block on stdout (stderr is checked too):
 
 and are parsed into `CliResult.error`. Mapping codes to messages is
 `errors.py`'s job.
+
+Interactive `login` is the one exception to "stdin closed, output captured":
+`run_interactive()` lets the person at the terminal answer the CLI's own
+prompts (password, 2FA code) and shows its output live, while keeping a copy
+to find the error code in. It uses the same argument checks.
 """
 
 from __future__ import annotations
 
+import contextlib
+import errno
 import os
+import pty
 import selectors
 import shutil
 import signal
@@ -348,3 +356,196 @@ def run_many(
     workers = min(MAX_CONCURRENT_READS, len(commands))
     with ThreadPoolExecutor(max_workers=workers) as pool:
         return list(pool.map(lambda args: run(cli, args, mutating=False, env=env), commands))
+
+
+# --- Interactive (login) -------------------------------------------------------
+
+_ERROR_LABEL = "Error code:"
+
+
+def find_error_block(text: str) -> CliError | None:
+    """The last `Error code:` block anywhere in `text` (interactive output only).
+
+    An interactive CLI writes prompts first ("Password: "), so the block need
+    not start the output or even a line. Only for `run_interactive()`, whose
+    output holds no tables a tresor name could appear in.
+    """
+    index = text.rfind(_ERROR_LABEL + "\t")
+    if index < 0:
+        return None
+    return parse_error_block(text[index:])
+
+
+def _write_all(fd: int, data: bytes) -> bool:
+    """Write `data` to `fd`; False once the reader has gone (output is then dropped)."""
+    view = memoryview(data)
+    while view:
+        try:
+            written = os.write(fd, view)
+        except InterruptedError:
+            continue
+        except OSError:
+            return False
+        view = view[written:]
+    return True
+
+
+def _read_chunk(fd: int) -> bytes:
+    """One read from the CLI's output; b"" at EOF (a pty master gives EIO then)."""
+    try:
+        return os.read(fd, 65536)
+    except OSError as err:
+        if err.errno == errno.EIO:
+            return b""
+        raise
+
+
+_ERROR_MARK = _ERROR_LABEL.encode()
+
+
+class ErrorBlockFilter:
+    """Passes the CLI's output through, minus its porcelain error block.
+
+    The block is for `find_error_block`; the person sees the catalog message
+    instead. Everything from the first `Error code:` on is held back, and so
+    is a trailing piece that could be its start (`Err`), until the next
+    chunk shows it isn't. `flush()` releases what was held back if no block
+    came.
+    """
+
+    def __init__(self) -> None:
+        self._held = b""
+        self._blocked = False
+
+    def feed(self, data: bytes) -> bytes:
+        if self._blocked:
+            return b""
+        text = self._held + data
+        index = text.find(_ERROR_MARK)
+        if index >= 0:
+            self._blocked = True
+            self._held = b""
+            return text[:index]
+        keep = 0
+        for size in range(min(len(_ERROR_MARK) - 1, len(text)), 0, -1):
+            if _ERROR_MARK.startswith(text[-size:]):
+                keep = size
+                break
+        self._held = text[len(text) - keep:] if keep else b""
+        return text[: len(text) - keep]
+
+    def flush(self) -> bytes:
+        held, self._held = self._held, b""
+        return held
+
+
+def _forward(proc: subprocess.Popen[bytes], fd: int, out_fd: int, chunks: list[bytes]) -> None:
+    """Copy the CLI's output to `out_fd` as it arrives (without its error
+    block) until it exits and the output closes (at most PIPE_GRACE_SECONDS
+    after exit)."""
+    selector = selectors.DefaultSelector()
+    selector.register(fd, selectors.EVENT_READ)
+    shown = ErrorBlockFilter()
+    forwarding = True
+    exited_at: float | None = None
+    try:
+        while True:
+            now = time.monotonic()
+            if exited_at is None and proc.poll() is not None:
+                exited_at = now
+            if exited_at is not None and now >= exited_at + PIPE_GRACE_SECONDS:
+                break
+            if not selector.select(timeout=_POLL_SECONDS):
+                continue
+            data = _read_chunk(fd)
+            if not data:
+                break
+            chunks.append(data)
+            if forwarding:
+                forwarding = _write_all(out_fd, shown.feed(data))
+        if forwarding:
+            _write_all(out_fd, shown.flush())
+    finally:
+        selector.close()
+
+
+def _end_interrupted(proc: subprocess.Popen[bytes]) -> None:
+    """After Ctrl-C: the CLI got SIGINT too (same process group); make sure it ends."""
+    for sig in (None, signal.SIGTERM, signal.SIGKILL):
+        if sig is not None:
+            with contextlib.suppress(ProcessLookupError):
+                proc.send_signal(sig)
+        try:
+            proc.wait(timeout=KILL_GRACE_SECONDS)
+            return
+        except subprocess.TimeoutExpired:
+            continue
+
+
+def run_interactive(
+    cli: str,
+    args: Sequence[str],
+    *,
+    env: Mapping[str, str] | None = None,
+    out_fd: int = 1,
+) -> CliResult:
+    """Run `cli -p <args>` attached to this terminal, for `login`.
+
+    The CLI inherits stdin and stays in this process group, so it can read a
+    password without echo and gets Ctrl-C like the helper. Its stdout and
+    stderr go to a pseudo-terminal (a pipe if none can be opened), so it
+    keeps flushing its prompts as it would on a terminal; everything it
+    writes is copied to `out_fd` as it arrives and kept, merged, in
+    `CliResult.stdout` for `find_error_block`. There is no timeout: the
+    person may take a while to type, or to finish SSO in the browser.
+
+    A CLI that can't be started gives exit 127 with `plugin.cliNotRunnable`.
+    A CLI killed by a signal gives 128 + the signal number. KeyboardInterrupt
+    in the helper is re-raised once the CLI has ended.
+    """
+    argv = build_argv(cli, args)
+    master: int | None = None
+    slave: int | None = None
+    try:
+        master, slave = pty.openpty()
+    except OSError:
+        master = slave = None
+    try:
+        proc = subprocess.Popen(
+            argv,
+            stdin=None,
+            stdout=slave if slave is not None else subprocess.PIPE,
+            stderr=slave if slave is not None else subprocess.STDOUT,
+            bufsize=0,
+            env=None if env is None else dict(env),
+            close_fds=True,
+        )
+    except OSError as err:
+        for fd in (master, slave):
+            if fd is not None:
+                os.close(fd)
+        return CliResult(
+            EXIT_NOT_RUNNABLE, "", str(err), error=CliError(CODE_NOT_RUNNABLE, str(err))
+        )
+    if slave is not None:
+        os.close(slave)  # else the pty never reports EOF
+    read_fd = master if master is not None else proc.stdout.fileno()  # type: ignore[union-attr]
+
+    chunks: list[bytes] = []
+    try:
+        _forward(proc, read_fd, out_fd, chunks)
+        proc.wait()
+    except KeyboardInterrupt:
+        _end_interrupted(proc)
+        raise
+    finally:
+        if master is not None:
+            os.close(master)
+        if proc.stdout is not None:
+            proc.stdout.close()
+
+    output = b"".join(chunks).decode("utf-8", "replace")
+    code = proc.returncode
+    exit_code = code if code >= 0 else 128 - code
+    error = find_error_block(output) if exit_code != 0 else None
+    return CliResult(exit_code, output, "", error=error)

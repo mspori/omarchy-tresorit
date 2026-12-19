@@ -11,8 +11,9 @@ should pass option values in `--option=value` form when a value may start
 with `-`.
 
 Every run prints exactly one JSON object on stdout (contracts §2, §3), except
-`--list-message-keys`, which prints one message key per line. Diagnostics and
-tracebacks go to stderr.
+`--list-message-keys`, which prints one message key per line, and commands
+registered with `interactive=True` (`login`), which talk to a person in a
+terminal in plain text. Diagnostics and tracebacks go to stderr.
 
 Commands live in their own modules. A module registers itself on import:
 
@@ -32,6 +33,10 @@ from `done()`, `failed()` etc. (contracts §3). `status`, `activity` and
 they return `(snapshot_dict, exit_code)`, and main prints the dict as is. A
 `PluginError` a handler raises becomes a `failed` envelope; any other
 exception a `plugin.unknown` one.
+
+An interactive handler keeps the real stdout, writes its own plain text and
+returns just the exit code (an `int`). A command line it can't parse still
+gets the JSON usage envelope; a crash prints a plain line instead.
 
 Handlers run with file descriptor 1 pointed at stderr, so nothing they do,
 `print()`, `os.write(1, …)` or a child process, can reach stdout; only the
@@ -72,7 +77,7 @@ __all__ = [
 
 # Modules (relative to this package) that register commands when imported.
 # Later tasks append theirs, e.g. ".snapshot", ".actions_sync".
-COMMAND_MODULES: tuple[str, ...] = (".snapshot", ".actions_daemon")
+COMMAND_MODULES: tuple[str, ...] = (".snapshot", ".actions_daemon", ".actions_account")
 
 DEFAULT_SYNC_FOLDER = "Tresorit"
 DEFAULT_RECENT_LIMIT = 25  # contracts §7 `recentFilesLimit`
@@ -92,6 +97,7 @@ class Command:
     hidden: bool = False
     help: str = ""
     tresor_id: bool = False
+    interactive: bool = False
 
 
 @dataclass(frozen=True)
@@ -131,16 +137,20 @@ def register(
     hidden: bool = False,
     help: str = "",
     tresor_id: bool = False,
+    interactive: bool = False,
 ) -> Command:
     """Add a command. Registering a name twice is a programming error.
 
     With `tresor_id=True` the command requires `-- <id>` at the end of its
     command line and gets the id as `args.tresor_id`; without it, `--` is a
-    usage error.
+    usage error. With `interactive=True` the handler writes plain text to the
+    real stdout and returns an `int` exit code (see the module docstring).
     """
     if name in _COMMANDS:
         raise ValueError(f"command {name!r} is already registered")
-    command = Command(name, configure_parser, handler, requires_cli, hidden, help, tresor_id)
+    command = Command(
+        name, configure_parser, handler, requires_cli, hidden, help, tresor_id, interactive,
+    )
     _COMMANDS[name] = command
     return command
 
@@ -349,8 +359,9 @@ def _check_tresor_id(command: Command, tail: list[str] | None, args: argparse.Na
     args.tresor_id = tail[0]
 
 
-def _run(argv: Sequence[str], env: Mapping[str, str]) -> protocol.Envelope | None:
-    """The envelope to print, or None when the output was already written."""
+def _run(argv: Sequence[str], env: Mapping[str, str]) -> protocol.Envelope | int | None:
+    """The envelope to print, None when the output was already written, or
+    the exit code of an interactive command."""
     with _stdout_to_stderr():  # command modules print nothing at import either
         _load_commands()
     parser = _build_parser()
@@ -377,6 +388,8 @@ def _run(argv: Sequence[str], env: Mapping[str, str]) -> protocol.Envelope | Non
     command = _COMMANDS[args.command]
     cli_path = cli.find_cli(env)
     if cli_path is None and command.requires_cli:
+        if command.interactive:
+            return _interactive_failure(PluginError("plugin.notInstalled").message)
         return protocol.failed(PluginError("plugin.notInstalled"))
 
     ctx = Context(
@@ -384,6 +397,8 @@ def _run(argv: Sequence[str], env: Mapping[str, str]) -> protocol.Envelope | Non
         settings=Settings(resolve_sync_root(args.sync_root, env), args.recent_limit),
         env=env,
     )
+    if command.interactive:
+        return _run_interactive(command, args, ctx)
     try:
         # Nothing a handler prints may corrupt the one JSON object.
         with _stdout_to_stderr():
@@ -402,6 +417,24 @@ def _run(argv: Sequence[str], env: Mapping[str, str]) -> protocol.Envelope | Non
     return result
 
 
+def _interactive_failure(message: str) -> int:
+    print(message, flush=True)
+    return protocol.EXIT_FAILED
+
+
+def _run_interactive(command: Command, args: argparse.Namespace, ctx: Context) -> int:
+    try:
+        result = command.handler(args, ctx)
+    except PluginError as exc:
+        return _interactive_failure(exc.message)
+    except Exception as exc:  # noqa: BLE001 - a plain line, not a traceback, for the person
+        traceback.print_exception(exc, file=sys.stderr)
+        return _interactive_failure(PluginError("plugin.unknown").message)
+    if not isinstance(result, int) or isinstance(result, bool):
+        return _interactive_failure(PluginError("plugin.unknown").message)
+    return result
+
+
 def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None) -> int:
     """Run the helper and return its exit code (contracts §3)."""
     arguments = sys.argv[1:] if argv is None else argv
@@ -412,4 +445,6 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
         outcome = _crash(exc)
     if outcome is None:
         return protocol.EXIT_DONE
+    if isinstance(outcome, int):
+        return outcome
     return protocol.emit(*outcome)

@@ -16,7 +16,3 @@ tooltip.*
 hero.title
 tabs.tresors
 tabs.activity
-time.justNow
-time.minutesAgo
-time.hoursAgo
-time.daysAgo

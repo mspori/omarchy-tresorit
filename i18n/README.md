@@ -73,7 +73,7 @@ whatever its language uses (`zero`, `one`, `two`, `few`, `many`). The rules
 are in `$OMARCHY_PATH/shell/Commons/Plural.js`.
 
 ```json
-"time.minutesAgo": { "one": "%1 minute ago", "other": "%1 minutes ago" }
+"time.daysAgo": { "one": "%1 day ago", "other": "%1 days ago" }
 ```
 
 Every form keeps the same placeholders: write `"%1 file"`, not `"One file"`,

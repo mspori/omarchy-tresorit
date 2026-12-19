@@ -21,7 +21,8 @@
   "tooltip.missing": "Tresorit isn't installed",
 
   "time.justNow": "Just now",
-  "time.minutesAgo": { "one": "%1 minute ago", "other": "%1 minutes ago" },
-  "time.hoursAgo": { "one": "%1 hour ago", "other": "%1 hours ago" },
-  "time.daysAgo": { "one": "%1 day ago", "other": "%1 days ago" }
+  "time.minutesAgo": { "one": "%1 min ago", "other": "%1 min ago" },
+  "time.hoursAgo": { "one": "%1 h ago", "other": "%1 h ago" },
+  "time.daysAgo": { "one": "%1 day ago", "other": "%1 days ago" },
+  "time.unknown": "Unknown time"
 }

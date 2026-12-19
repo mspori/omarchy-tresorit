@@ -1,0 +1,274 @@
+{
+  "running": true,
+  "account": "user@example.com",
+  "restriction": "Normal",
+  "drive": "",
+  "tresors": [
+    {
+      "name": "Tresor 01",
+      "syncPath": "/home/u/Tresorit/Tresor 01",
+      "owner": "user@example.com",
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      }
+    },
+    {
+      "name": "Tresor 02",
+      "syncPath": null,
+      "owner": "user@example.com"
+    },
+    {
+      "name": "Tresor 03",
+      "syncPath": null,
+      "owner": "owner4@example.com"
+    },
+    {
+      "name": "Tresor 04",
+      "syncPath": null,
+      "owner": "user@example.com"
+    },
+    {
+      "name": "Tresor 05",
+      "syncPath": "/home/u/Tresorit/Tresor 05",
+      "owner": "user@example.com",
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      }
+    },
+    {
+      "name": "Tresor 06",
+      "syncPath": null,
+      "owner": "owner2@example.com"
+    },
+    {
+      "name": "Tresor 07",
+      "syncPath": null,
+      "owner": "user@example.com"
+    },
+    {
+      "name": "Tresor 08",
+      "syncPath": null,
+      "owner": "user@example.com"
+    },
+    {
+      "name": "Tresor 09",
+      "syncPath": "/home/u/Tresorit/Tresor 09",
+      "owner": "owner5@example.com",
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      }
+    },
+    {
+      "name": "Tresor 10",
+      "syncPath": null,
+      "owner": "user@example.com"
+    },
+    {
+      "name": "Tresor 11",
+      "syncPath": null,
+      "owner": "user@example.com"
+    },
+    {
+      "name": "Tresor 12",
+      "syncPath": null,
+      "owner": "owner3@example.com"
+    },
+    {
+      "name": "Tresor 13",
+      "syncPath": "/home/u/Tresorit/Tresor 13",
+      "owner": "user@example.com",
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      }
+    },
+    {
+      "name": "Tresor 14",
+      "syncPath": null,
+      "owner": "user@example.com"
+    },
+    {
+      "name": "Tresor 15",
+      "syncPath": null,
+      "owner": "owner1@example.com"
+    },
+    {
+      "name": "Tresor 16",
+      "syncPath": null,
+      "owner": "user@example.com"
+    },
+    {
+      "name": "Tresor 17",
+      "syncPath": "/home/u/Tresorit/Tresor 17",
+      "owner": "user@example.com",
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      }
+    },
+    {
+      "name": "Tresor 18",
+      "syncPath": null,
+      "owner": "owner4@example.com"
+    },
+    {
+      "name": "Tresor 19",
+      "syncPath": null,
+      "owner": "user@example.com"
+    },
+    {
+      "name": "Tresor 20",
+      "syncPath": null,
+      "owner": "user@example.com"
+    },
+    {
+      "name": "Tresor 21",
+      "syncPath": "/home/u/Tresorit/Tresor 21",
+      "owner": "owner2@example.com",
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      }
+    },
+    {
+      "name": "Tresor 22",
+      "syncPath": null,
+      "owner": "user@example.com"
+    },
+    {
+      "name": "Tresor 23",
+      "syncPath": null,
+      "owner": "user@example.com"
+    },
+    {
+      "name": "Tresor 24",
+      "syncPath": null,
+      "owner": "owner5@example.com"
+    },
+    {
+      "name": "Tresor 25",
+      "syncPath": "/home/u/Tresorit/Tresor 25",
+      "owner": "user@example.com",
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      }
+    },
+    {
+      "name": "Tresor 26",
+      "syncPath": null,
+      "owner": "user@example.com"
+    },
+    {
+      "name": "Tresor 27",
+      "syncPath": null,
+      "owner": "owner3@example.com"
+    },
+    {
+      "name": "Tresor 28",
+      "syncPath": null,
+      "owner": "user@example.com"
+    },
+    {
+      "name": "Tresor 29",
+      "syncPath": "/home/u/Tresorit/Tresor 29",
+      "owner": "user@example.com",
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      }
+    },
+    {
+      "name": "Tresor 30",
+      "syncPath": null,
+      "owner": "owner1@example.com"
+    },
+    {
+      "name": "Tresor 31",
+      "syncPath": null,
+      "owner": "user@example.com"
+    },
+    {
+      "name": "Tresor 32",
+      "syncPath": null,
+      "owner": "user@example.com"
+    },
+    {
+      "name": "Tresor 33",
+      "syncPath": "/home/u/Tresorit/Tresor 33",
+      "owner": "owner4@example.com",
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      }
+    },
+    {
+      "name": "Tresor 34",
+      "syncPath": null,
+      "owner": "user@example.com"
+    },
+    {
+      "name": "Tresor 35",
+      "syncPath": null,
+      "owner": "user@example.com"
+    },
+    {
+      "name": "Tresor 36",
+      "syncPath": null,
+      "owner": "owner2@example.com"
+    },
+    {
+      "name": "Tresor 37",
+      "syncPath": "/home/u/Tresorit/Tresor 37",
+      "owner": "user@example.com",
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      }
+    },
+    {
+      "name": "Tresor 38",
+      "syncPath": null,
+      "owner": "user@example.com"
+    },
+    {
+      "name": "Tresor 39",
+      "syncPath": null,
+      "owner": "owner5@example.com"
+    },
+    {
+      "name": "Tresor 40",
+      "syncPath": null,
+      "owner": "user@example.com"
+    }
+  ],
+  "activeFiles": [],
+  "logging": {
+    "sendLogs": true,
+    "collectMetrics": true
+  },
+  "proxy": {
+    "useSystemProxy": true,
+    "type": "",
+    "host": "",
+    "port": "",
+    "username": "",
+    "passwordSet": null
+  },
+  "login": {},
+  "failures": {},
+  "delays": {}
+}

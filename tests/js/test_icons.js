@@ -93,4 +93,96 @@ for (const [name, bitmap, width, height, thickness] of logos) {
   }
 }
 
+// State overlays.
+const expectedOverlays = [
+  // [size, logo, gap, scale]
+  ["small", Icons.LOGO_SMALL, 1, 1],
+  ["large", Icons.LOGO_LARGE, 2, 2],
+]
+const glyphNames = ["syncing1", "syncing2", "paused", "signedOut", "attention", "missing"]
+assert.deepEqual(Object.keys(Icons.GLYPHS).sort(), glyphNames.slice().sort(), "one glyph per overlay")
+for (const name of glyphNames) {
+  const glyph = Icons.GLYPHS[name]
+  assert.equal(glyph.length, Icons.GLYPH_SIZE, name + " glyph height")
+  for (const row of glyph) assert.match(row, /^[.#]{5}$/, name + " glyph row " + JSON.stringify(row))
+  // The glyph uses its whole box, so every overlay clears the same corner.
+  assert.ok(glyph[0].includes("#") && glyph[4].includes("#"), name + " glyph fills its height")
+  assert.ok(glyph.some((r) => r[0] === "#") || name === "attention" || name === "missing",
+            name + " glyph reaches the left")
+}
+assert.notDeepEqual(Icons.GLYPHS.syncing1, Icons.GLYPHS.syncing2, "the syncing frames differ")
+assert.deepEqual(Icons.GLYPHS.syncing2, Icons.GLYPHS.syncing1.map((r) => r.split("").reverse().join("")),
+                 "the second syncing frame mirrors the first")
+
+for (const [size, logo, gap, scale] of expectedOverlays) {
+  const side = Icons.GLYPH_SIZE * scale + gap
+  const logoW = logo[0].length, logoH = logo.length
+  for (const name of glyphNames) {
+    const o = Icons.OVERLAYS[size][name]
+    const label = size + " " + name
+    const v = Pixel.validate(o)
+    assert.deepEqual(v, { ok: true, width: side, height: side, error: "" }, label + " is " + side + " x " + side)
+    // It fits the logo's outline-only corner: the corner checked above is 5 x 5
+    // for both logos; the large overlay is bigger, so check its area holds
+    // no bar ink either (the bar's pixels break left/right symmetry).
+    assert.ok(side <= logoW && side <= logoH, label + " fits the logo")
+    for (let y = logoH - side; y < logoH; y++)
+      for (let x = logoW - side; x < logoW; x++)
+        assert.ok(!ink(logo, x, y) || ink(logo, logoW - 1 - x, y), label + " area has no bar ink at " + x + "," + y)
+    // Only ink and knockout: the whole box is cleared, the glyph drawn in it.
+    assert.ok(o.every((r) => /^[#x]+$/.test(r)), label + " uses only # and x")
+    // The gap: the top `gap` rows and left `gap` columns are all knockout.
+    for (let i = 0; i < gap; i++) {
+      assert.equal(o[i], "x".repeat(side), label + " gap row " + i)
+      assert.ok(o.every((r) => r[i] === "x"), label + " gap column " + i)
+    }
+    // The rest is the glyph, each pixel scale x scale.
+    const glyph = Icons.GLYPHS[name]
+    for (let y = 0; y < side - gap; y++)
+      for (let x = 0; x < side - gap; x++)
+        assert.equal(o[y + gap][x + gap] === "#", glyph[Math.floor(y / scale)][Math.floor(x / scale)] === "#",
+                     label + " pixel " + x + "," + y)
+    // Composed onto the logo: the gap ring has no logo ink touching the glyph.
+    const grid = Pixel.compose(logo, o)
+    for (let y = logoH - side; y < logoH; y++)
+      for (let x = logoW - side; x < logoW; x++) {
+        const inGlyph = y >= logoH - side + gap && x >= logoW - side + gap
+        if (!inGlyph) assert.equal(grid[y][x], Pixel.TRANSPARENT, label + " gap is clear at " + x + "," + y)
+      }
+    // The logo still shows outside the overlay.
+    let kept = 0
+    for (let y = 0; y < logoH; y++) for (let x = 0; x < logoW; x++)
+      if (grid[y][x] !== Pixel.TRANSPARENT && (y < logoH - side || x < logoW - side)) kept++
+    const total = logo.join("").split("").filter((c) => c === "#").length
+    assert.ok(kept >= 0.7 * total, label + " keeps most of the logo (" + kept + " of " + total + ")")
+  }
+}
+
+// Status mapping (contracts §11).
+assert.deepEqual(Icons.STATUSES, ["idle", "syncing", "paused", "signedOut", "attention", "missing"])
+const colours = { idle: "foreground", syncing: "foreground", paused: "dim", signedOut: "dim", attention: "urgent", missing: "dim" }
+for (const status of Icons.STATUSES) {
+  assert.equal(Icons.normaliseStatus(status), status)
+  assert.equal(Icons.colourRole(status), colours[status], status + " colour")
+}
+for (const bad of ["", "unknown", "Syncing", undefined, null, 3, "hasOwnProperty", "constructor"]) {
+  assert.equal(Icons.normaliseStatus(bad), "idle", JSON.stringify(bad) + " is shown as idle")
+  assert.equal(Icons.colourRole(bad), "foreground")
+  assert.deepEqual(Icons.overlayFor(bad, "small", 0), [], JSON.stringify(bad) + " has no overlay")
+}
+for (const size of ["small", "large"]) {
+  assert.deepEqual(Icons.overlayFor("idle", size, 0), [], "idle has no overlay")
+  assert.equal(Icons.overlayFor("syncing", size, 0), Icons.OVERLAYS[size].syncing1)
+  assert.equal(Icons.overlayFor("syncing", size, 1), Icons.OVERLAYS[size].syncing2)
+  for (const s of ["paused", "signedOut", "attention", "missing"]) {
+    assert.equal(Icons.overlayFor(s, size, 0), Icons.OVERLAYS[size][s])
+    assert.equal(Icons.overlayFor(s, size, 1), Icons.OVERLAYS[size][s], s + " has one frame")
+  }
+}
+assert.equal(Icons.logo("small"), Icons.LOGO_SMALL)
+assert.equal(Icons.logo("large"), Icons.LOGO_LARGE)
+assert.equal(Icons.logo("huge"), Icons.LOGO_SMALL, "an unknown size is small")
+assert.equal(Icons.overlayFor("paused", "huge", 0), Icons.OVERLAYS.small.paused)
+assert.deepEqual(Icons.overlay([], 1, 1), [], "an empty glyph is no overlay")
+
 console.log("test_icons.js: ok")

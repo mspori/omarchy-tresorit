@@ -1,0 +1,27 @@
+{
+  "hero.title": "Tresorit",
+
+  "phase.notInstalled": "Not installed",
+  "phase.unavailable": "Can't reach Tresorit",
+  "phase.stopped": "Paused",
+  "phase.signedOut": "Signed out",
+  "phase.restricted": "Account restricted",
+  "phase.error": { "one": "%1 file can't sync", "other": "%1 files can't sync" },
+  "phase.syncing": { "one": "Syncing %1 file", "other": "Syncing %1 files" },
+  "phase.idle": "Up to date",
+
+  "tabs.tresors": "Tresors",
+  "tabs.activity": "Activity",
+
+  "tooltip.idle": "Tresorit: up to date",
+  "tooltip.syncing": "Tresorit: syncing",
+  "tooltip.paused": "Tresorit: paused",
+  "tooltip.signedOut": "Tresorit: signed out",
+  "tooltip.attention": "Tresorit needs attention",
+  "tooltip.missing": "Tresorit isn't installed",
+
+  "time.justNow": "Just now",
+  "time.minutesAgo": { "one": "%1 minute ago", "other": "%1 minutes ago" },
+  "time.hoursAgo": { "one": "%1 hour ago", "other": "%1 hours ago" },
+  "time.daysAgo": { "one": "%1 day ago", "other": "%1 days ago" }
+}

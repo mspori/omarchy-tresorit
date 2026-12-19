@@ -1,0 +1,101 @@
+{
+  "phase": "idle",
+  "installed": true,
+  "running": true,
+  "authenticated": true,
+  "account": "user@example.com",
+  "restrictionState": "",
+  "syncRoot": "/home/u/Tresorit",
+  "tresors": [
+    {
+      "id": "Documents",
+      "name": "Documents",
+      "rawName": "Documents",
+      "owner": "user@example.com",
+      "synced": true,
+      "syncPath": "/home/u/Tresorit/Documents",
+      "linkedPath": "/home/u/Tresorit/Documents",
+      "linkedPathUsable": true,
+      "defaultPath": "/home/u/Tresorit/Documents",
+      "usesDefaultPath": true,
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      },
+      "canEnable": false,
+      "canDisable": true,
+      "canMove": true,
+      "canForget": false,
+      "pending": ""
+    },
+    {
+      "id": "Photos",
+      "name": "Photos",
+      "rawName": "Photos",
+      "owner": "user@example.com",
+      "synced": true,
+      "syncPath": "/home/u/Tresorit/Photos",
+      "linkedPath": "/home/u/Tresorit/Photos",
+      "linkedPathUsable": true,
+      "defaultPath": "/home/u/Tresorit/Photos",
+      "usesDefaultPath": true,
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      },
+      "canEnable": false,
+      "canDisable": true,
+      "canMove": true,
+      "canForget": false,
+      "pending": ""
+    },
+    {
+      "id": "Projects",
+      "name": "Projects",
+      "rawName": "Projects",
+      "owner": "user@example.com",
+      "synced": true,
+      "syncPath": "/home/u/Tresorit/Projects",
+      "linkedPath": "/home/u/Tresorit/Projects",
+      "linkedPathUsable": true,
+      "defaultPath": "/home/u/Tresorit/Projects",
+      "usesDefaultPath": true,
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      },
+      "canEnable": false,
+      "canDisable": true,
+      "canMove": true,
+      "canForget": false,
+      "pending": ""
+    }
+  ],
+  "totals": {
+    "filesLeft": 0,
+    "errors": 0,
+    "syncedCount": 3,
+    "tresorCount": 3
+  },
+  "progress": -1,
+  "activeFiles": [],
+  "recentFiles": [],
+  "drive": {
+    "mounted": false,
+    "path": "",
+    "pending": false
+  },
+  "busy": false,
+  "refreshing": false,
+  "lastError": null,
+  "notice": null,
+  "pendingConfirmation": null,
+  "_comment": "activity tab, nothing going on",
+  "activityVisible": true,
+  "ui": {
+    "tab": "activity"
+  }
+}

@@ -73,7 +73,7 @@ whatever its language uses (`zero`, `one`, `two`, `few`, `many`). The rules
 are in `$OMARCHY_PATH/shell/Commons/Plural.js`.
 
 ```json
-"time.minutesAgo": { "one": "%1 minute ago", "other": "%1 minutes ago" }
+"time.daysAgo": { "one": "%1 day ago", "other": "%1 days ago" }
 ```
 
 Every form keeps the same placeholders: write `"%1 file"`, not `"One file"`,
@@ -91,6 +91,18 @@ because in many languages the `one` form covers 21, 31, … too.
   dates with `Qt.locale(Commons.I18n.formatLocale)`.
 - Names that come from the user or the CLI (tresor names, paths, emails) are
   only ever placeholder values, and are shown as plain text.
+
+## Notes for translators
+
+Keys whose placeholders are whole translated phrases rather than plain values:
+
+- `hero.syncingWithErrors` (`"%1 · %2"`): the hero line while files sync and
+  some fail. `%1` is the translated `phase.syncing` ("Syncing 12 files"),
+  `%2` the translated `hero.errorCount` ("2 errors"); each already carries its
+  own number and plural form. Reorder or change the separator as your
+  language needs.
+- `tresor.meta` (`"%1 · %2"`): a tresor row's second line. `%1` is the
+  folder path, `%2` the translated row status ("Up to date", "3 files left").
 
 ## Keys built at runtime
 

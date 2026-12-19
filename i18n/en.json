@@ -1,30 +1,40 @@
 {
   "hero.title": "Tresorit",
-
   "phase.notInstalled": "Not installed",
   "phase.unavailable": "Can't reach Tresorit",
   "phase.stopped": "Paused",
   "phase.signedOut": "Signed out",
-  "phase.restricted": "Account restricted",
-  "phase.error": { "one": "%1 file can't sync", "other": "%1 files can't sync" },
-  "phase.syncing": { "one": "Syncing %1 file", "other": "Syncing %1 files" },
+  "phase.restricted": "Your Tresorit account is restricted. Open Tresorit to see why.",
+  "phase.error": {
+    "one": "%1 file can't sync",
+    "other": "%1 files can't sync"
+  },
+  "phase.syncing": {
+    "one": "Syncing %1 file",
+    "other": "Syncing %1 files"
+  },
   "phase.idle": "Up to date",
-
   "tabs.tresors": "Tresors",
   "tabs.activity": "Activity",
-
   "tooltip.idle": "Tresorit: up to date",
   "tooltip.syncing": "Tresorit: syncing",
   "tooltip.paused": "Tresorit: paused",
   "tooltip.signedOut": "Tresorit: signed out",
   "tooltip.attention": "Tresorit needs attention",
   "tooltip.missing": "Tresorit isn't installed",
-
   "time.justNow": "Just now",
-  "time.minutesAgo": { "one": "%1 minute ago", "other": "%1 minutes ago" },
-  "time.hoursAgo": { "one": "%1 hour ago", "other": "%1 hours ago" },
-  "time.daysAgo": { "one": "%1 day ago", "other": "%1 days ago" },
-
+  "time.minutesAgo": {
+    "one": "%1 min ago",
+    "other": "%1 min ago"
+  },
+  "time.hoursAgo": {
+    "one": "%1 h ago",
+    "other": "%1 h ago"
+  },
+  "time.daysAgo": {
+    "one": "%1 day ago",
+    "other": "%1 days ago"
+  },
   "error.cli.adminModeNotAllowed": "Your account can't use admin features. Ask your Tresorit administrator for access.",
   "error.cli.alreadyLoggedIn": "You're already signed in to Tresorit.",
   "error.cli.alreadySynced": "This tresor is already syncing.",
@@ -51,7 +61,6 @@
   "error.cli.unknown": "Something went wrong in Tresorit. Try again.",
   "error.cli.userRestricted": "Your Tresorit account is restricted. Open the Tresorit app to see why.",
   "error.cli.versionMismatch": "Tresorit needs an update. Update it and try again.",
-
   "error.plugin.accountChanged": "You're now signed in to a different Tresorit account. Check the list and try again.",
   "error.plugin.alreadySynced": "This tresor is already syncing.",
   "error.plugin.cliNotRunnable": "Tresorit couldn't be opened. Reinstall Tresorit and try again.",
@@ -87,5 +96,59 @@
   "error.plugin.tresorNameDash": "This tresor's name starts with a dash, which Tresorit's command line can't handle. Rename it in the Tresorit app.",
   "error.plugin.tresorNotFound": "This tresor no longer exists.",
   "error.plugin.unknown": "Something went wrong. Try again.",
-  "error.plugin.usage": "The plugin sent Tresorit a command it didn't understand. Update the plugin and try again."
+  "error.plugin.usage": "The plugin sent Tresorit a command it didn't understand. Update the plugin and try again.",
+  "hero.loading": "Checking status…",
+  "hero.syncingWithErrors": "%1 · %2",
+  "hero.errorCount": {
+    "one": "%1 error",
+    "other": "%1 errors"
+  },
+  "hero.errorUnknown": "Something went wrong",
+  "hero.syncingUnknown": "Syncing…",
+  "hero.errorsUnknown": "Some files can't sync",
+  "hero.starting": "Starting sync…",
+  "hero.stopping": "Pausing sync…",
+  "hero.signingIn": "Signing in…",
+  "hero.signingOut": "Signing out…",
+  "hero.unlinking": "Unlinking this device…",
+  "tresor.meta": "%1 · %2",
+  "tresor.upToDate": "Up to date",
+  "tresor.syncing": "Syncing…",
+  "tresor.filesLeft": {
+    "one": "%1 file left",
+    "other": "%1 files left"
+  },
+  "tresor.filesFailed": {
+    "one": "%1 file can't sync",
+    "other": "%1 files can't sync"
+  },
+  "tresor.notOnDevice": "Not on this device",
+  "tresor.notSyncingIn": "Not syncing · %1",
+  "tresor.lastFolderMissing": "Last folder %1 isn't available",
+  "tresor.pendingEnabling": "Starting sync…",
+  "tresor.pendingDisabling": "Stopping sync…",
+  "tresor.pendingMoving": "Moving…",
+  "tresor.pendingForgetting": "Forgetting folder…",
+  "confirm.mergeTitle": "Sync into a folder that isn't empty?",
+  "confirm.mergeMessage": {
+    "one": "%2 already contains %1 item. It stays there and will be uploaded to %3.",
+    "other": "%2 already contains %1 items. They stay there and will be uploaded to %3."
+  },
+  "confirm.mergeConfirm": "Sync and upload",
+  "confirm.moveTitle": "Move the sync folder?",
+  "confirm.moveMessage": "%1 will sync to %2 from now on. The old folder stays on disk with its files.",
+  "confirm.moveConfirm": "Move",
+  "confirm.forgetTitle": "Forget the last folder?",
+  "confirm.forgetMessage": "Tresorit will no longer remember %2 as the folder for %1. No files are deleted.",
+  "confirm.forgetConfirm": "Forget",
+  "confirm.signOutTitle": "Sign out of Tresorit?",
+  "confirm.signOutMessage": "Syncing stops until you sign in again. Your files stay on this device.",
+  "confirm.signOutConfirm": "Sign out",
+  "confirm.unlinkTitle": "Unlink this device?",
+  "confirm.unlinkMessage": "This device will be removed from your Tresorit account and stop syncing. Files already on this device stay where they are.",
+  "confirm.unlinkConfirm": "Unlink",
+  "confirm.genericTitle": "Continue?",
+  "confirm.genericMessage": "Tresorit needs your confirmation to go on.",
+  "confirm.genericConfirm": "Continue",
+  "time.unknown": "Unknown time"
 }

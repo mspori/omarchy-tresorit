@@ -249,6 +249,8 @@ Item {
   // Keys
 
   readonly property bool dialogOpen: confirmDialog.opened
+  // The ConfirmDialog, for tests (selectedIndex, labels).
+  readonly property alias dialog: confirmDialog
   property bool _returnPending: false
 
   function handleMove(dx, dy) {
@@ -279,6 +281,10 @@ Item {
   function handleActivate(modifiers) {
     var isReturn = _returnPending
     _returnPending = false
+    // Just after the dialog closed: a fast second Enter or a held key would
+    // act on whatever the cursor sits on now (after signing out, the pause
+    // switch).
+    if (!dialogOpen && activationGuard.running) return
     if (dialogOpen) {
       // Only Enter answers the dialog, as in ConfirmDialog.handleKey: a
       // Space meant for a row switch must not confirm.
@@ -329,6 +335,12 @@ Item {
     if (dialogOpen) return confirmDialog.handleKey(event)
     var key = Util.readingKey(event, true)
     var t = event.text || ""
+    if (key === Qt.Key_Return || key === Qt.Key_Enter || key === Qt.Key_Space) {
+      // The key that answered the dialog, still held down, doesn't act again
+      // until it is pressed afresh.
+      if (event.isAutoRepeat && _repeatBlocked) return true
+    }
+    if (!event.isAutoRepeat) _repeatBlocked = false
     if (key === Qt.Key_Escape) handleClose()
     else if (key === Qt.Key_Down || t === "j") handleMove(0, 1)
     else if (key === Qt.Key_Up || t === "k") handleMove(0, -1)
@@ -418,8 +430,9 @@ Item {
 
   implicitWidth: Style.space(380)
   // Tall enough for the confirmation card while it's open, even over the
-  // short setup and loading states.
-  implicitHeight: Math.max(dialogOpen ? Style.space(220) : 0,
+  // short setup and loading states, and when a long name or path makes the
+  // card grow taller than the list.
+  implicitHeight: Math.max(dialogOpen ? Math.max(Style.space(220), dialogCardHeight + Style.space(32)) : 0,
     Math.min(maxHeight, fixedHeight + (bodyArea.visible ? bodySlot.implicitHeight : 0)))
 
   // The slots' common properties, bound once each one loads.
@@ -558,23 +571,107 @@ Item {
 
   readonly property var confirmation: service ? Model.confirmationText(service.pendingConfirmation, strings.t, strings.tn,
     Commons.I18n.formatNumber, Quickshell.env("HOME")) : null
+  // Unlinking the device can't be undone from here, so its dialog starts on
+  // Cancel and a stray Return backs out. Everything else starts on Confirm:
+  // the user just asked for it, and Return goes ahead, as in Omarchy's other
+  // confirmations.
+  readonly property bool confirmationDestructive: !!confirmation && confirmation.destructive === true
+  readonly property int confirmationDefaultIndex: confirmationDestructive ? 0 : 1
+  // ConfirmDialog draws one PlainText message, so the title goes on its own
+  // paragraph above it. Joined rather than filled into a "%1\n\n%2" string:
+  // a path or tresor name containing "%2" would be replaced by .arg().
+  readonly property string confirmationMessage: confirmation
+    ? (confirmation.title !== "" ? confirmation.title + "\n\n" : "") + confirmation.message : ""
+
+  // The item inside the content that had the keyboard focus when the dialog
+  // opened, to give it back. Usually there is none: the key target (Panel's
+  // catcher) holds the focus and the cursor marks the item, which stays put
+  // while the dialog is open.
+  property Item _focusBeforeDialog: null
+
+  // Return, Enter and Space are ignored for a moment after the dialog
+  // closes, and (raw events, handleKey) auto-repeats until a fresh press.
+  // PanelKeyCatcher reports neither repeats nor releases, so through it only
+  // the time applies.
+  readonly property int activationGuardMs: 300
+  property bool _repeatBlocked: false
+
+  Timer {
+    id: activationGuard
+    interval: root.activationGuardMs
+  }
+
+  function _restoreFocusAfterDialog() {
+    activationGuard.restart()
+    _repeatBlocked = true
+    var before = _focusBeforeDialog
+    _focusBeforeDialog = null
+    // A row rebuilt or a footer hidden while the dialog was open is gone or
+    // invisible: the key target takes the focus instead.
+    if (before && before.visible) before.forceActiveFocus()
+    else focusKeys()
+    // The cursor stayed on the item that asked (hover and moves are blocked
+    // while the dialog is open). A pointer resting on the scrim is now over
+    // some row; it must not take the cursor away without moving.
+    pointerGate.reset()
+    if (cursorActive && _cursorByKeys) scrollCursorIntoView()
+  }
+
+  // Whether item is part of the content, outside the dialog.
+  function _inContent(item) {
+    for (var p = item; p; p = p.parent) {
+      if (p === confirmDialog) return false
+      if (p === root) return true
+    }
+    return false
+  }
+
+  // The height of ConfirmDialog's card, which grows with the wrapped message.
+  // ConfirmDialog doesn't expose it: the card is the scrim's child that isn't
+  // its MouseArea. 0 if that ever changes (the 220 px floor still applies).
+  readonly property real dialogCardHeight: {
+    if (!confirmDialog.opened) return 0
+    var scrim = confirmDialog.children.length > 0 ? confirmDialog.children[0] : null
+    var kids = scrim ? scrim.children : []
+    for (var i = 0; i < kids.length; i++) {
+      var kid = kids[i]
+      if (kid && !(kid instanceof MouseArea) && kid.height > 0) return kid.height
+    }
+    return 0
+  }
+
+  // A different confirmation replacing an open one starts on its own
+  // default button too.
+  Connections {
+    target: root.service
+    ignoreUnknownSignals: true
+    function onPendingConfirmationChanged() {
+      if (confirmDialog.opened) confirmDialog.selectedIndex = root.confirmationDefaultIndex
+    }
+  }
 
   ConfirmDialog {
     id: confirmDialog
     anchors.fill: parent
     z: 20
     opened: !!root.service && !!root.service.pendingConfirmation
-    // Placeholder wording: T42 settles how title and message are shown.
-    message: root.confirmation ? root.confirmation.title + "\n\n" + root.confirmation.message : ""
+    // Tresor names and paths are untrusted, but ConfirmDialog renders
+    // message, confirmText and cancelText as PlainText (tools/lint-text.py),
+    // so they go in as they are: Safe.plain() would show "&lt;".
+    message: root.confirmationMessage
     confirmText: root.confirmation ? root.confirmation.confirmLabel : ""
     cancelText: root.strings.t("action.cancel")
     foreground: root.foreground
     fontFamily: root.fontFamily
     onOpenedChanged: {
-      // Return confirms, as in every Omarchy confirmation.
-      selectedIndex = 1
-      if (opened) forceActiveFocus()
-      else root.focusKeys()
+      var current = opened ? root.Window.activeFocusItem : null
+      if (opened) {
+        root._focusBeforeDialog = current && current !== root && root._inContent(current) ? current : null
+        selectedIndex = root.confirmationDefaultIndex
+        forceActiveFocus()
+      } else {
+        root._restoreFocusAfterDialog()
+      }
     }
     Keys.onPressed: function(event) {
       handleKey(event)

@@ -286,11 +286,11 @@ var ENGLISH = {
     "%2 already contains %1 item. It stays there and will be uploaded to %3.",
     "%2 already contains %1 items. They stay there and will be uploaded to %3."
   ],
-  "confirm.mergeConfirm": "Sync and upload",
+  "confirm.mergeConfirm": "Sync here",
   "confirm.moveTitle": "Move the sync folder?",
   "confirm.moveMessage": "%1 will sync to %2 from now on. The old folder stays on disk with its files.",
   "confirm.moveConfirm": "Move",
-  "confirm.forgetTitle": "Forget the last folder?",
+  "confirm.forgetTitle": "Forget this tresor's folder?",
   "confirm.forgetMessage": "Tresorit will no longer remember %2 as the folder for %1. No files are deleted.",
   "confirm.forgetConfirm": "Forget",
   "confirm.signOutTitle": "Sign out of Tresorit?",
@@ -662,14 +662,53 @@ function rowSwitch(row, running) {
 // ---------------------------------------------------------------------------
 // Confirmations
 
+// ConfirmDialog wraps only at break opportunities (Text.WordWrap), so a long
+// name or path segment without spaces would run out of the card.
+var ZERO_WIDTH_SPACE = String.fromCharCode(0x200B)
+var CONFIRM_NAME_MAX = 60
+var CONFIRM_RUN_MAX = 24
+
+// A name longer than CONFIRM_NAME_MAX code points, cut with an ellipsis.
+function confirmName(name) {
+  var chars = codePoints(name)
+  if (chars.length <= CONFIRM_NAME_MAX) return name
+  return chars.slice(0, CONFIRM_NAME_MAX - 1).join("").replace(/\s+$/, "") + "\u2026"
+}
+
+// Adds invisible break opportunities (U+200B): after every "/", and inside
+// any run of more than CONFIRM_RUN_MAX characters without one. The
+// characters shown stay the same.
+function breakable(value) {
+  var chars = codePoints(value)
+  var out = ""
+  var run = 0
+  for (var i = 0; i < chars.length; i++) {
+    var c = chars[i]
+    var next = i + 1 < chars.length ? chars[i + 1] : ""
+    out += c
+    if (/\s/.test(c) || c === ZERO_WIDTH_SPACE) {
+      run = 0
+    } else if (c === "/") {
+      if (next !== "") out += ZERO_WIDTH_SPACE
+      run = 0
+    } else if (++run >= CONFIRM_RUN_MAX && next !== "" && next !== "/" && !/\s/.test(next)) {
+      out += ZERO_WIDTH_SPACE
+      run = 0
+    }
+  }
+  return out
+}
+
 // Title, message and confirm label for service.pendingConfirmation (contracts
 // §3): {title, message, confirmLabel, destructive}; null without one. Paths
-// are shortened against home when it is given.
+// are shortened against home when it is given, long names cut, and both get
+// break opportunities (breakable()) so they wrap inside the dialog. The path
+// is never cut: it is the folder being confirmed.
 function confirmationText(confirmation, tr, trn, fmt, home) {
   if (!confirmation || typeof confirmation !== "object") return null
   var L = lookups(tr, trn, fmt)
-  var name = text(confirmation.tresorName) || text(confirmation.tresorId)
-  var path = shortPath(text(confirmation.path), home)
+  var name = breakable(confirmName(text(confirmation.tresorName) || text(confirmation.tresorId)))
+  var path = breakable(shortPath(text(confirmation.path), home))
   switch (confirmation.kind) {
   case "merge-folder":
     return {
@@ -738,6 +777,8 @@ if (typeof module !== "undefined") {
     tresorGroups: tresorGroups,
     tresorMeta: tresorMeta,
     rowSwitch: rowSwitch,
-    confirmationText: confirmationText
+    confirmationText: confirmationText,
+    confirmName: confirmName,
+    breakable: breakable
   }
 }

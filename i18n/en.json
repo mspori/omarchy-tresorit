@@ -65,11 +65,11 @@
 
   "confirm.mergeTitle": "Sync into a folder that isn't empty?",
   "confirm.mergeMessage": { "one": "%2 already contains %1 item. It stays there and will be uploaded to %3.", "other": "%2 already contains %1 items. They stay there and will be uploaded to %3." },
-  "confirm.mergeConfirm": "Sync and upload",
+  "confirm.mergeConfirm": "Sync here",
   "confirm.moveTitle": "Move the sync folder?",
   "confirm.moveMessage": "%1 will sync to %2 from now on. The old folder stays on disk with its files.",
   "confirm.moveConfirm": "Move",
-  "confirm.forgetTitle": "Forget the last folder?",
+  "confirm.forgetTitle": "Forget this tresor's folder?",
   "confirm.forgetMessage": "Tresorit will no longer remember %2 as the folder for %1. No files are deleted.",
   "confirm.forgetConfirm": "Forget",
   "confirm.signOutTitle": "Sign out of Tresorit?",

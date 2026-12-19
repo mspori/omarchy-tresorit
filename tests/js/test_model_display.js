@@ -350,25 +350,29 @@ assert.deepEqual(sw(undefined, true), { visible: false, checked: false, enabled:
 // confirmationText
 
 const ct = (c) => Model.confirmationText(c, undefined, undefined, undefined, HOME)
+// Names and paths carry invisible break opportunities (U+200B); most checks
+// compare the text without them.
+const ZWSP = "\u200B"
+const plain = (s) => s.split(ZWSP).join("")
 const base = { tresorId: "docs", tresorName: "Documents", path: HOME + "/Tresorit/Documents", entryCount: 0 }
 
 const merge = ct(Object.assign({}, base, { kind: "merge-folder", entryCount: 14 }))
 assert.equal(merge.title, "Sync into a folder that isn't empty?")
-assert.equal(merge.message, "~/Tresorit/Documents already contains 14 items. They stay there and will be uploaded to Documents.")
-assert.equal(merge.confirmLabel, "Sync and upload")
+assert.equal(plain(merge.message), "~/Tresorit/Documents already contains 14 items. They stay there and will be uploaded to Documents.")
+assert.equal(merge.confirmLabel, "Sync here")
 assert.equal(merge.destructive, false)
-assert.equal(ct(Object.assign({}, base, { kind: "merge-folder", entryCount: 1 })).message,
+assert.equal(plain(ct(Object.assign({}, base, { kind: "merge-folder", entryCount: 1 })).message),
   "~/Tresorit/Documents already contains 1 item. It stays there and will be uploaded to Documents.")
 
 const move = ct(Object.assign({}, base, { kind: "move-folder", path: HOME + "/Work/Docs" }))
 assert.equal(move.title, "Move the sync folder?")
-assert.equal(move.message, "Documents will sync to ~/Work/Docs from now on. The old folder stays on disk with its files.")
+assert.equal(plain(move.message), "Documents will sync to ~/Work/Docs from now on. The old folder stays on disk with its files.")
 assert.equal(move.confirmLabel, "Move")
 assert.equal(move.destructive, false)
 
 const forget = ct(Object.assign({}, base, { kind: "forget-folder", path: HOME + "/Old" }))
-assert.equal(forget.title, "Forget the last folder?")
-assert.equal(forget.message, "Tresorit will no longer remember ~/Old as the folder for Documents. No files are deleted.")
+assert.equal(forget.title, "Forget this tresor's folder?")
+assert.equal(plain(forget.message), "Tresorit will no longer remember ~/Old as the folder for Documents. No files are deleted.")
 assert.ok(!/plugin/i.test(forget.message))
 assert.ok(/No files are deleted/.test(forget.message))
 assert.equal(forget.confirmLabel, "Forget")
@@ -393,10 +397,10 @@ assert.deepEqual(ct({ kind: "something-new" }), {
 assert.equal(ct(null), null)
 assert.equal(ct(undefined), null)
 // Without home the path stays absolute; without a name the id stands in.
-assert.equal(Model.confirmationText({ kind: "move-folder", tresorId: "t1", path: "/home/u/X" }).message,
+assert.equal(plain(Model.confirmationText({ kind: "move-folder", tresorId: "t1", path: "/home/u/X" }).message),
   "t1 will sync to /home/u/X from now on. The old folder stays on disk with its files.")
 // Markup and placeholders in names and paths pass through untouched.
-assert.equal(ct({ kind: "forget-folder", tresorName: "<b>%2</b>", path: "/p/$&%1" }).message,
+assert.equal(plain(ct({ kind: "forget-folder", tresorName: "<b>%2</b>", path: "/p/$&%1" }).message),
   "Tresorit will no longer remember /p/$&%1 as the folder for <b>%2</b>. No files are deleted.")
 // Lookups: the plural entry gets the count, everything else t().
 {
@@ -404,7 +408,7 @@ assert.equal(ct({ kind: "forget-folder", tresorName: "<b>%2</b>", path: "/p/$&%1
   Model.confirmationText(Object.assign({}, base, { kind: "merge-folder", entryCount: 3 }), r.tr, r.trn, r.fmt, HOME)
   assert.deepEqual(r.calls, [["t", "confirm.mergeTitle"], ["tn", "confirm.mergeMessage", 3], ["t", "confirm.mergeConfirm"]])
   const tn = () => "%3: %1 Einträge in %2"
-  assert.equal(Model.confirmationText(Object.assign({}, base, { kind: "merge-folder", entryCount: 3 }), undefined, tn, (v) => "drei", HOME).message,
+  assert.equal(plain(Model.confirmationText(Object.assign({}, base, { kind: "merge-folder", entryCount: 3 }), undefined, tn, (v) => "drei", HOME).message),
     "Documents: drei Einträge in ~/Tresorit/Documents")
 }
 {
@@ -414,6 +418,39 @@ assert.equal(ct({ kind: "forget-folder", tresorName: "<b>%2</b>", path: "/p/$&%1
     Model.confirmationText(Object.assign({}, base, { kind }), r.tr, r.trn, r.fmt)
   }
   for (const c of r.calls) assert.equal(typeof en[c[1]], c[0] === "t" ? "string" : "object", c.join(" "))
+}
+
+// Break opportunities: after each "/" (not a trailing one) and inside long
+// runs; the characters shown stay the same.
+assert.ok(move.message.indexOf(" to ~/" + ZWSP + "Work/" + ZWSP + "Docs from") >= 0, move.message)
+assert.equal(Model.breakable("/a/b/"), "/" + ZWSP + "a/" + ZWSP + "b/")
+assert.equal(Model.breakable("short name"), "short name")
+assert.equal(Model.breakable(""), "")
+{
+  const run = "x".repeat(60)
+  const broken = Model.breakable(run)
+  assert.equal(plain(broken), run)
+  for (const piece of broken.split(ZWSP)) assert.ok(piece.length <= 24, piece)
+  // No break added right before a space or a slash, or at the end.
+  assert.equal(Model.breakable("y".repeat(24) + " z"), "y".repeat(24) + " z")
+  assert.equal(Model.breakable("y".repeat(24) + "/z"), "y".repeat(24) + "/" + ZWSP + "z")
+  assert.equal(Model.breakable("y".repeat(24)), "y".repeat(24))
+  // A surrogate pair is never split.
+  const emoji = "\u{1F600}".repeat(30)
+  assert.equal(plain(Model.breakable(emoji)), emoji)
+  assert.ok(Model.breakable(emoji).split(ZWSP).every((p) => !/^[\uDC00-\uDFFF]/.test(p)))
+}
+// Names over 60 code points are cut with an ellipsis; paths never.
+{
+  const long = "N".repeat(80)
+  assert.equal(Model.confirmName(long), "N".repeat(59) + "\u2026")
+  assert.equal(Model.confirmName("N".repeat(60)), "N".repeat(60))
+  assert.equal(Model.confirmName("a ".repeat(40)), ("a ".repeat(30)).trimEnd().slice(0, 59).trimEnd() + "\u2026")
+  const longPath = HOME + "/" + "P".repeat(100)
+  const m = ct({ kind: "forget-folder", tresorName: long, path: longPath })
+  assert.ok(plain(m.message).indexOf("~/" + "P".repeat(100)) >= 0, "path kept whole")
+  assert.ok(plain(m.message).indexOf("N".repeat(59) + "\u2026.") >= 0, "name cut")
+  assert.ok(m.message.split(/[\s\u200B]/).every((w) => w.length <= 25), "every unbroken piece is short")
 }
 
 console.log("test_model_display: ok")

@@ -1,0 +1,182 @@
+{
+  "phase": "syncing",
+  "installed": true,
+  "running": true,
+  "authenticated": true,
+  "account": "user@example.com",
+  "restrictionState": "",
+  "syncRoot": "/home/u/Tresorit",
+  "tresors": [
+    {
+      "id": "Documents",
+      "name": "Documents",
+      "rawName": "Documents",
+      "owner": "user@example.com",
+      "synced": true,
+      "syncPath": "/home/u/Tresorit/Documents",
+      "linkedPath": "/home/u/Tresorit/Documents",
+      "linkedPathUsable": true,
+      "defaultPath": "/home/u/Tresorit/Documents",
+      "usesDefaultPath": true,
+      "transfer": {
+        "status": "syncing",
+        "filesLeft": 9,
+        "errors": 0
+      },
+      "canEnable": false,
+      "canDisable": true,
+      "canMove": true,
+      "canForget": false,
+      "pending": ""
+    },
+    {
+      "id": "Photos",
+      "name": "Photos",
+      "rawName": "Photos",
+      "owner": "user@example.com",
+      "synced": true,
+      "syncPath": "/home/u/Tresorit/Photos",
+      "linkedPath": "/home/u/Tresorit/Photos",
+      "linkedPathUsable": true,
+      "defaultPath": "/home/u/Tresorit/Photos",
+      "usesDefaultPath": true,
+      "transfer": {
+        "status": "syncing",
+        "filesLeft": 3,
+        "errors": 0
+      },
+      "canEnable": false,
+      "canDisable": true,
+      "canMove": true,
+      "canForget": false,
+      "pending": ""
+    },
+    {
+      "id": "Projects",
+      "name": "Projects",
+      "rawName": "Projects",
+      "owner": "user@example.com",
+      "synced": true,
+      "syncPath": "/home/u/Tresorit/Projects",
+      "linkedPath": "/home/u/Tresorit/Projects",
+      "linkedPathUsable": true,
+      "defaultPath": "/home/u/Tresorit/Projects",
+      "usesDefaultPath": true,
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      },
+      "canEnable": false,
+      "canDisable": true,
+      "canMove": true,
+      "canForget": false,
+      "pending": ""
+    },
+    {
+      "id": "Archive",
+      "name": "Archive",
+      "rawName": "Archive",
+      "owner": "user@example.com",
+      "synced": false,
+      "syncPath": "",
+      "linkedPath": "",
+      "linkedPathUsable": false,
+      "defaultPath": "/home/u/Tresorit/Archive",
+      "usesDefaultPath": false,
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      },
+      "canEnable": true,
+      "canDisable": false,
+      "canMove": false,
+      "canForget": false,
+      "pending": ""
+    },
+    {
+      "id": "Finance",
+      "name": "Finance",
+      "rawName": "Finance",
+      "owner": "owner1@example.com",
+      "synced": false,
+      "syncPath": "",
+      "linkedPath": "",
+      "linkedPathUsable": false,
+      "defaultPath": "/home/u/Tresorit/Finance",
+      "usesDefaultPath": false,
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      },
+      "canEnable": true,
+      "canDisable": false,
+      "canMove": false,
+      "canForget": false,
+      "pending": ""
+    }
+  ],
+  "totals": {
+    "filesLeft": 12,
+    "errors": 0,
+    "syncedCount": 3,
+    "tresorCount": 5
+  },
+  "progress": 0.35,
+  "activeFiles": [
+    {
+      "key": "255339fed49b0b2199df8abe20bb430b430829d335d6532a35b72c63f84e093a",
+      "tresorId": "Documents",
+      "tresorName": "Documents",
+      "fileName": "report-q4.pdf",
+      "status": "uploading",
+      "progress": 0.42,
+      "localPath": "/home/u/Tresorit/Documents/report-q4.pdf",
+      "canOpen": true
+    },
+    {
+      "key": "26e6987655af8c88b7c516114bd9c39ff59c1d42d7c6f7ea5c1418b313ac901c",
+      "tresorId": "Documents",
+      "tresorName": "Documents",
+      "fileName": "budget.xlsx",
+      "status": "uploading",
+      "progress": 0.08,
+      "localPath": "/home/u/Tresorit/Documents/budget.xlsx",
+      "canOpen": true
+    },
+    {
+      "key": "c39104650a551dfa93c2204beef0102d6eb6ebe63f125af6969c433b0f120786",
+      "tresorId": "Photos",
+      "tresorName": "Photos",
+      "fileName": "IMG_2041.jpg",
+      "status": "downloading",
+      "progress": 0.77,
+      "localPath": "/home/u/Tresorit/Photos/IMG_2041.jpg",
+      "canOpen": true
+    },
+    {
+      "key": "a971136c7be02fa0e4ba201c8c1d9ff86731a030e550153f06a81cf605530d15",
+      "tresorId": "Photos",
+      "tresorName": "Photos",
+      "fileName": "IMG_2042.jpg",
+      "status": "downloading",
+      "progress": null,
+      "localPath": "/home/u/Tresorit/Photos/IMG_2042.jpg",
+      "canOpen": true
+    }
+  ],
+  "recentFiles": [],
+  "drive": {
+    "mounted": false,
+    "path": "",
+    "pending": false
+  },
+  "busy": false,
+  "refreshing": false,
+  "lastError": null,
+  "notice": null,
+  "pendingConfirmation": null,
+  "_comment": "12 files left, active files"
+}

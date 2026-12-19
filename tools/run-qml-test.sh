@@ -29,12 +29,14 @@
 # TZ=UTC and the shell language pinned to English. With no theme under the
 # temp HOME, qs.Commons' Color uses its built-in default palette, the same on
 # every machine. Tests can read Quickshell.env("QMLTEST_REPO") (the repository
-# root), Quickshell.env("QMLTEST_TMP") (a scratch dir) and
-# Quickshell.env("QMLTEST_HOME") (the temp HOME). Everything is removed
-# afterwards, and every process the run started is killed (also when the
-# runner itself gets INT or TERM). PATH is the caller's minus every directory
-# that holds a tresorit-cli or has a component named "tresorit", so a test
-# can never reach the real, signed-in CLI.
+# root), Quickshell.env("QMLTEST_TMP") (a scratch dir),
+# Quickshell.env("QMLTEST_HOME") (the temp HOME) and
+# Quickshell.env("QMLTEST_LOG") (the file Quickshell's output goes to, so a
+# test can check the warnings it caused). Everything is removed afterwards,
+# and every process the run started is killed (also when the runner itself
+# gets INT or TERM). PATH is the caller's minus every directory that holds a
+# tresorit-cli or has a component named "tresorit", so a test can never reach
+# the real, signed-in CLI.
 #
 #   -v                       print the full Quickshell log of every file
 #   QMLTEST_FILE_TIMEOUT=N   seconds before a file is killed (default 30)
@@ -243,7 +245,7 @@ EOF
       OMARCHY_PATH="$omarchy_path" OMARCHY_LANGUAGE_FILE="$home/.config/omarchy/language" \
       QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
       QT_LOGGING_RULES="qml.debug=true;js.debug=true;default.debug=true" \
-      QMLTEST_REPO="$repo_root" QMLTEST_TMP="$work/tmp" QMLTEST_HOME="$home" \
+      QMLTEST_REPO="$repo_root" QMLTEST_TMP="$work/tmp" QMLTEST_HOME="$home" QMLTEST_LOG="$log" \
       timeout -k 5 "$file_timeout" quickshell -p "$work/config" --no-color </dev/null >"$log" 2>&1
   ) &
   current_pid=$!

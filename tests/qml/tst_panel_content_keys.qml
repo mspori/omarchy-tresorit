@@ -430,7 +430,7 @@ TestCase {
     Assert.ok(out.showSetup && !out.showTabs)
     out.handleMove(0, 1)
     out.handleMove(0, 1)
-    Assert.equal(at(out), "setup:setup:main")
+    Assert.equal(at(out), "setup:setup:email")
     var idle = make()
     Assert.ok(idle.showTabs && !idle.showSetup)
   }

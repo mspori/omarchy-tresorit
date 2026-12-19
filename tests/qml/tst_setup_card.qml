@@ -97,7 +97,7 @@ TestCase {
       lastError: { messageKey: "error.plugin.timeout", message: "Tresorit didn't answer in time.", detail: "/home/u/secret" } })
     var s = card(c)
     Assert.equal(s.title, "Can't reach Tresorit")
-    Assert.equal(s.body, "Tresorit didn't answer in time.", "the message, never the detail")
+    Assert.equal(s.body, "Tresorit didn't answer in time. Try again.", "the message, never the detail")
     toSetup(c)
     Assert.equal(at(c), "setup:setup:retry")
     enter(c)

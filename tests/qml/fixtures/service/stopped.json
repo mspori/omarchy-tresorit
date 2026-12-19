@@ -1,0 +1,70 @@
+{
+  "schema": 3,
+  "ok": true,
+  "snapshotValid": true,
+  "installed": true,
+  "running": false,
+  "authenticated": true,
+  "phase": "stopped",
+  "account": "user@example.com",
+  "accountKey": "0000000000000000000000000000000000000000000000000000000000000000",
+  "restrictionState": "",
+  "appPath": "/home/u/.local/share/tresorit/tresorit",
+  "syncRoot": "/home/u/Tresorit",
+  "drive": {
+    "mounted": false,
+    "path": ""
+  },
+  "tresors": [
+    {
+      "id": "Documents",
+      "name": "Documents",
+      "rawName": "Documents",
+      "owner": "user@example.com",
+      "synced": true,
+      "syncPath": "/home/u/Tresorit/Documents",
+      "linkedPath": "/home/u/Tresorit/Documents",
+      "linkedPathUsable": true,
+      "defaultPath": "/home/u/Tresorit/Documents",
+      "usesDefaultPath": true,
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      },
+      "canEnable": false,
+      "canDisable": true,
+      "canMove": true,
+      "canForget": false
+    },
+    {
+      "id": "Photos",
+      "name": "Photos",
+      "rawName": "Photos",
+      "owner": "user@example.com",
+      "synced": false,
+      "syncPath": "",
+      "linkedPath": "",
+      "linkedPathUsable": false,
+      "defaultPath": "/home/u/Tresorit/Photos",
+      "usesDefaultPath": true,
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      },
+      "canEnable": true,
+      "canDisable": false,
+      "canMove": false,
+      "canForget": false
+    }
+  ],
+  "totals": {
+    "filesLeft": 0,
+    "errors": 0,
+    "syncedCount": 1,
+    "tresorCount": 2
+  },
+  "activeFiles": [],
+  "error": null
+}

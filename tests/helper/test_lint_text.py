@@ -146,6 +146,126 @@ class LintTextTest(unittest.TestCase):
         src = 'Item {\n  function f() {\n    label.textFormat = Text.RichText /* no */\n  }\n}\n'
         self.assertEqual(rules(src), ["rich-format"])
 
+    # T55: a textFormat change after creation loads resources before
+    # PlainText's guard snaps it back, so every way of setting it is checked.
+    def test_property_changes_text_format(self):
+        for src in ('Item {\n  PropertyChanges { target: label; textFormat: Text.RichText }\n}\n',
+                    'Item {\n  PropertyChanges { label.textFormat: Text.StyledText }\n}\n',
+                    'Item {\n  PropertyChanges {\n    label { textFormat: Text.AutoText }\n  }\n}\n'):
+            self.assertEqual(rules(src), ["rich-format"], src)
+
+    def test_property_changes_plain_text_format_passes(self):
+        for src in ('Item {\n  PropertyChanges { target: label; textFormat: Text.PlainText }\n}\n',
+                    'Item {\n  PropertyChanges { label.textFormat: Text.PlainText }\n}\n',
+                    'Item {\n  PropertyChanges {\n    label { textFormat: Text.PlainText }\n  }\n}\n'):
+            self.assertEqual(rules(src), [], src)
+
+    def test_state_changes_text_format(self):
+        src = ('Item {\n  states: [\n    State {\n      name: "rich"\n'
+               '      changes: [\n        PropertyChanges { target: label; textFormat: Text.RichText }\n'
+               '      ]\n    }\n  ]\n}\n')
+        self.assertEqual(rules(src), ["rich-format"])
+        src = 'Item {\n  states: State {\n    PropertyChanges { label.textFormat: Text.RichText }\n  }\n}\n'
+        self.assertEqual(rules(src), ["rich-format"])
+
+    def test_binding_element_text_format(self):
+        src = 'Item {\n  Binding {\n    target: label\n    property: "textFormat"\n    value: Text.RichText\n  }\n}\n'
+        self.assertEqual(rules(src), ["rich-format"])
+        src = 'Item {\n  Binding { label.textFormat: busy ? Text.RichText : Text.PlainText }\n}\n'
+        self.assertEqual(rules(src), ["rich-format"])
+        src = 'Item {\n  PropertyAction { target: label; property: \'textFormat\'; value: Text.StyledText }\n}\n'
+        self.assertEqual(rules(src), ["rich-format"])
+        for ok in ('Binding { target: label; property: "textFormat"; value: Text.PlainText }',
+                   'Binding { target: label; property: "text"; value: Text.RichText }'):
+            self.assertEqual(rules('Item {\n  %s\n}\n' % ok), [], ok)
+
+    def test_qt_binding_text_format(self):
+        for bad in ('Qt.binding(function() { return Text.RichText })',
+                    'Qt.binding(function() { return busy ? Text.RichText : Text.PlainText })',
+                    'Qt.binding(() => fmt)'):
+            src = 'Item {\n  function f() { label.textFormat = %s }\n}\n' % bad
+            self.assertEqual(rules(src), ["rich-format"], bad)
+        for ok in ('Qt.binding(function () { return Text.PlainText; })',
+                   'Qt.binding(() => Text.PlainText)'):
+            src = 'Item {\n  function f() { label.textFormat = %s }\n}\n' % ok
+            self.assertEqual(rules(src), [], ok)
+
+    def test_set_property_text_format(self):
+        src = 'Item {\n  function f() { label.setProperty("textFormat", Text.RichText) }\n}\n'
+        self.assertEqual(rules(src), ["rich-format"])
+        src = 'Item {\n  function f() { label.setProperty("textFormat", Text.PlainText) }\n}\n'
+        self.assertEqual(rules(src), [])
+        src = 'Item {\n  function f() { label.setProperty("text", "<b>x</b>") }\n}\n'
+        self.assertEqual(rules(src), [])
+
+    def test_subscript_text_format(self):
+        for q in ('"', "'"):
+            src = 'Item {\n  function f() { label[%stextFormat%s] = Text.RichText }\n}\n' % (q, q)
+            self.assertEqual(rules(src), ["rich-format"], q)
+        src = 'Item {\n  function f() { label["textFormat"] = Text.PlainText; ok = a["textFormat"] === b }\n}\n'
+        self.assertEqual(rules(src), [])
+
+    def test_object_literal_text_format(self):
+        src = 'Item {\n  function f() { comp.createObject(root, { textFormat: Text.RichText, text: "x" }) }\n}\n'
+        self.assertEqual(rules(src), ["rich-format"])
+        src = 'Item {\n  function f() { comp.createObject(root, { "textFormat": Text.RichText }) }\n}\n'
+        self.assertEqual(rules(src), ["rich-format"])
+        src = 'Item {\n  function f() { comp.createObject(root, { textFormat: Text.PlainText }) }\n}\n'
+        self.assertEqual(rules(src), [])
+
+    def test_text_format_in_strings_and_comments_ignored(self):
+        src = ('Item {\n  // label.textFormat = Text.RichText\n'
+               '  property string hint: "textFormat: Text.RichText; x[\'textFormat\'] = 1"\n}\n')
+        self.assertEqual(rules(src), [])
+
+    # Review T55 r1, item 1: value sources and interceptors on textFormat.
+    def test_value_source_on_text_format(self):
+        for src in ('Text {\n  textFormat: Text.PlainText\n  Binding on textFormat { when: busy; value: Text.RichText }\n}\n',
+                    'PlainText {\n  Binding on textFormat {\n    when: busy\n    value: Text.StyledText\n  }\n}\n',
+                    'PlainText {\n  NumberAnimation on textFormat { to: Text.RichText }\n}\n',
+                    'PlainText {\n  PropertyAnimation on textFormat { from: Text.RichText; to: Text.PlainText }\n}\n',
+                    'PlainText {\n  Behavior on textFormat { NumberAnimation {} }\n}\n',
+                    'PlainText {\n  Ui.Binding on textFormat { value: fmt }\n}\n'):
+            self.assertEqual(rules(src), ["rich-format"], src)
+
+    def test_plain_value_source_on_text_format_passes(self):
+        src = 'PlainText {\n  Binding on textFormat { when: busy; value: Text.PlainText }\n}\n'
+        self.assertEqual(rules(src), [])
+        src = 'PlainText {\n  Behavior on opacity { NumberAnimation { duration: Style.duration(150) } }\n}\n'
+        self.assertEqual(rules(src), [])
+
+    # Review T55 r1, item 2: aliasing textFormat.
+    def test_alias_to_text_format(self):
+        src = 'Item {\n  property alias fmt: label.textFormat\n  PlainText { id: label }\n}\n'
+        self.assertEqual(rules(src), ["rich-format"])
+        src = 'Item {\n  property alias shown: label.text\n  PlainText { id: label }\n}\n'
+        self.assertEqual(rules(src), [])
+
+    # Review T55 r1, item 3: animations by property name.
+    def test_animation_property_text_format(self):
+        for src in ('Transition {\n  PropertyAnimation { target: label; property: "textFormat"; to: Text.RichText }\n}\n',
+                    'Transition {\n  NumberAnimation { target: label; properties: "opacity, textFormat"; from: Text.RichText }\n}\n',
+                    'Transition {\n  PropertyAction { target: label; properties: "textFormat"; value: Text.RichText }\n}\n'):
+            self.assertEqual(rules(src), ["rich-format"], src)
+        src = 'Transition {\n  NumberAnimation { target: label; properties: "opacity,x"; to: 1 }\n}\n'
+        self.assertEqual(rules(src), [])
+
+    # Review T55 r1, item 4: two textFormat settings on one line.
+    def test_same_line_text_format_checked(self):
+        src = 'Item { Text { textFormat: Text.PlainText } Binding { label.textFormat: Text.RichText } }\n'
+        self.assertEqual(rules(src), ["rich-format"])
+        src = 'Item { Text { textFormat: Text.PlainText; text: x } }\n'
+        self.assertEqual(rules(src), [])
+
+    # Review T55 r1, item 5: string pairing follows the scanner.
+    def test_string_literals_follow_scanner(self):
+        src = 'var a = "it\'s"; x["textFormat"] = Text.RichText\n'
+        self.assertEqual([c for _, _, c in lint.string_literals(src)], ["it's", "textFormat"])
+        src = 'Item {\n  function f() { a = "x\\"y"; b = \'"\'; label["textFormat"] = Text.RichText }\n}\n'
+        self.assertEqual(rules(src), ["rich-format"])
+        # An unterminated string is not a literal (the scanner stops at the line end).
+        self.assertEqual([c for _, _, c in lint.string_literals('a = "open\nb = "textFormat"\n')], ["textFormat"])
+
     def test_repo_tree_passes(self):
         self.assertEqual(lint.main(["--no-omarchy"]), 0)
 

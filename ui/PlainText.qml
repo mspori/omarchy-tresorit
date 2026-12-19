@@ -16,6 +16,13 @@ Text {
   // Keep it plain even if an instance assigns another format. Qualify with
   // root: the textFormatChanged signal has a parameter named textFormat, which
   // an unqualified name would hit instead of the property.
+  //
+  // This guard is defence in depth. A format declared, bound or passed to
+  // createObject() is caught before anything renders, but a change after
+  // creation (an assignment, a state's PropertyChanges, a Binding) makes Qt
+  // lay the text out in the new format, and try to load its images once,
+  // before this handler snaps it back. tools/lint-text.py forbids setting a
+  // non-plain textFormat anywhere in plugin code (rule rich-format).
   onTextFormatChanged: if (root.textFormat !== Text.PlainText) root.textFormat = Text.PlainText
 
   color: Commons.Color.foreground

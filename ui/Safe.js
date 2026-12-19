@@ -31,6 +31,11 @@
 // <br>, keeps extra spaces and spaces at the start or end of a line with
 // &nbsp;, and drops a lone "\r" and U+2029, which PlainText doesn't draw.
 // A tab still renders as one space rather than a tab stop.
+// With wrapping on, text with runs of spaces or spaces at the start or end of
+// a line can wrap at a slightly different place than in PlainText: &nbsp;
+// doesn't break, and doesn't hang past the right edge the way a plain space
+// does. This is cosmetic, not a safety issue: the characters shown are the
+// same.
 // Escaping "&lt;" gives "&amp;lt;", which no longer looks rich to Qt and would
 // show raw. When the escaped string wouldn't be detected as rich, plain()
 // puts an empty "<b></b>" in front, which forces rich mode and shows nothing.

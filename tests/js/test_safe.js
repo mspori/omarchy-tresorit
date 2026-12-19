@@ -2,8 +2,14 @@ const assert = require("node:assert/strict")
 const Safe = require("../../ui/Safe.js")
 
 // Expected outputs were checked against Qt 6.12: a Text with Text.AutoText
-// showing plain(x) was pixel-identical to Text.PlainText showing x (NoWrap,
-// ElideRight and Wrap). The one known gap: a tab renders as a single space.
+// showing plain(x) was pixel-identical to Text.PlainText showing x with NoWrap
+// and ElideRight. With Wrap it matched at the widths tested, but not at every
+// width: inputs with runs of spaces or spaces at a line edge can wrap at a
+// different place, because &nbsp; doesn't break (see ui/Safe.js). Known gap
+// in every mode: a tab renders as a single space.
+//
+// Keep these inputs in step with tests/qml/tst_safe_render.qml, which renders
+// each one in Qt and compares it with PlainText.
 const cases = [
   ["<img src=x>", "&lt;img src=x&gt;"],
   ["<b>x</b>", "&lt;b&gt;x&lt;/b&gt;"],

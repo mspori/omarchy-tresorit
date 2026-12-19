@@ -15,8 +15,23 @@ Rules
                 such as <img src="https://..."> as rich text. A raw
                 QtQuick.Controls ToolTip must replace its contentItem (or use
                 Omarchy's PanelToolTip), since its default one is AutoText.
-  rich-format   `textFormat:` bound, or `x.textFormat =` assigned, to anything
-                other than PlainText.
+  rich-format   textFormat set to anything other than PlainText, in any of
+                these forms: a binding (`textFormat:`, `label.textFormat:`,
+                `label { textFormat: ... }`, also inside PropertyChanges or a
+                State's changes, and object-literal keys such as
+                createObject's initial properties); an assignment
+                (`x.textFormat =`, `x["textFormat"] =`); `setProperty(
+                "textFormat", ...)`; a value source or interceptor
+                `Type on textFormat { ... }` (Binding, an animation, Behavior)
+                whose value:/from:/to: isn't plain, or that has none of them
+                (Behavior); a Binding, PropertyAction or animation with
+                `property: "textFormat"` or `properties: "..., textFormat"`
+                whose value:/from:/to: isn't plain; and any
+                `property alias x: label.textFormat`. Qt.binding(...) counts
+                as plain only when its function just returns Text.PlainText.
+                A change after creation makes Qt lay the text out, and load its
+                images, in the new format before PlainText's guard snaps it
+                back, so plugin code must never set a rich format.
   autotext-sink A binding of untrusted text to a component property that ends
                 up in an AutoText Text (see "AutoText sinks" below), to the
                 attached `ToolTip.text`, or as the first argument of
@@ -57,7 +72,19 @@ Limits (it is a regex lint, not a QML parser)
     only one intermediate property is followed.
   - Literals and strings.t() keys are trusted. The i18n catalog is the i18n
     lint's concern.
-  - Regex literals that contain quotes or braces can confuse the scanner.
+  - Regex literals that contain quotes or braces can confuse the scanner
+    (it reads a quote in one as the start of a string). Everything, including
+    rich-format's search for a literal "textFormat", uses that one scanner's
+    view, so a confused scan stays consistent rather than shifting pairings.
+  - rich-format needs the literal name textFormat. A computed name
+    (`x[name] = ...`, `setProperty(name, ...)`, `property: name`) and
+    Object.assign() are not seen. An animation or PropertyAction named by
+    `property:`/`properties:` without value:/from:/to: is not reported: it
+    applies a state's value, which the PropertyChanges check covers.
+  - rich-format is strict about values: only a literal Text.PlainText (or
+    TextEdit./Label.PlainText), or a Qt.binding that just returns one, counts
+    as plain. A variable or a ternary of two PlainTexts is reported, and so may
+    a ternary that names a variable textFormat (`a ? textFormat : b`).
   - Element types match by last name segment: `Ui.Button` is `Button`.
 """
 
@@ -99,7 +126,9 @@ AUDITED_SINKS: dict[str, dict[str, str]] = {
 # Attached properties rendered by Qt's default (AutoText) tooltip.
 ATTACHED_AUTOTEXT = frozenset({"ToolTip.text"})
 
-ELEMENT_RE = re.compile(r"(?<![\w.])((?:[A-Za-z_]\w*\.)*[A-Z]\w*)\s*\{")
+# `Type {`, or a value source / interceptor `Type on prop {` (Binding,
+# Behavior, NumberAnimation, ...): group 2 is then the target property.
+ELEMENT_RE = re.compile(r"(?<![\w.])((?:[A-Za-z_]\w*\.)*[A-Z]\w*)(?:\s+on\s+([A-Za-z_][\w.]*))?\s*\{")
 DECL_RE = re.compile(
     r"^\s*(?:(?:readonly|required|default)\s+)*property\s+([\w<>.]+)\s+(\w+)\s*(?::\s*(.*))?$",
     re.S,
@@ -107,6 +136,17 @@ DECL_RE = re.compile(
 BINDING_RE = re.compile(r"^\s*([A-Za-z_][\w.]*)\s*:\s*(.*)$", re.S)
 CHILD_ELEMENT_RE = re.compile(r"^(?:[A-Za-z_]\w*\.)*[A-Z]\w*\s*\{")
 PLAIN_FORMAT_RE = re.compile(r"^(?:Text|TextEdit|Label)\.PlainText$")
+_PLAIN = r"(?:Text|TextEdit|Label)\.PlainText"
+# Qt.binding(function () { return Text.PlainText }) or () => Text.PlainText.
+QT_BINDING_PLAIN_RE = re.compile(
+    rf"^Qt\.binding\s*\(\s*(?:function\s*\(\s*\)\s*\{{\s*return\s+{_PLAIN}\s*;?\s*\}}"
+    rf"|\(\s*\)\s*=>\s*(?:{_PLAIN}|\{{\s*return\s+{_PLAIN}\s*;?\s*\}}))\s*\)$"
+)
+
+
+def is_plain_format(value: str) -> bool:
+    value = _strip_parens(strip_comments(value)) if value else value
+    return bool(PLAIN_FORMAT_RE.match(value) or QT_BINDING_PLAIN_RE.match(value))
 
 
 # --- scanning ---------------------------------------------------------------
@@ -118,8 +158,16 @@ def scan(src: str) -> tuple[str, list[tuple[int, int]]]:
     Quotes stay, so a masked string literal reads as "   ". Also returns the
     (start, end) offsets of every real comment (not "//" inside a string).
     """
+    masked, comments, _ = scan_tokens(src)
+    return masked, comments
+
+
+def scan_tokens(src: str) -> tuple[str, list[tuple[int, int]], list[tuple[int, int]]]:
+    """scan(), plus the (open quote, close quote) offsets of every closed
+    string literal, as the scanner itself paired them."""
     out = list(src)
     comments: list[tuple[int, int]] = []
+    strings: list[tuple[int, int]] = []
     i, n = 0, len(src)
 
     def blank(a: int, b: int) -> None:
@@ -150,10 +198,12 @@ def scan(src: str) -> tuple[str, list[tuple[int, int]]]:
                     break
                 j += 1
             blank(i + 1, min(j, n))
+            if j < n and src[j] == c:
+                strings.append((i, j))
             i = j + 1
         else:
             i += 1
-    return "".join(out), comments
+    return "".join(out), comments, strings
 
 
 def mask(src: str) -> str:
@@ -191,6 +241,7 @@ class Binding:
     line: int
     declared: bool = False
     type: str = ""  # declared property type
+    offset: int = -1  # offset of the binding's name in the source
 
 
 @dataclass
@@ -200,6 +251,7 @@ class Element:
     start: int  # offset of the opening brace
     end: int  # offset of the closing brace
     bindings: list[Binding] = field(default_factory=list)
+    on: str = ""  # target property of `Type on prop { ... }`
 
     @property
     def short_type(self) -> str:
@@ -258,6 +310,7 @@ def parse_elements(src: str) -> list[Element]:
             line=masked.count("\n", 0, m.start()) + 1,
             start=open_idx,
             end=close_idx,
+            on=m.group(2) or "",
         )
         for a, b in direct_statements(src, masked, open_idx + 1, close_idx):
             seg_masked = masked[a:b]
@@ -267,7 +320,8 @@ def parse_elements(src: str) -> list[Element]:
             decl = DECL_RE.match(seg_masked)
             if decl:
                 value = raw[decl.start(3) :] if decl.group(3) is not None else ""
-                el.bindings.append(Binding(decl.group(2), strip_comments(value), line, True, decl.group(1)))
+                el.bindings.append(Binding(decl.group(2), strip_comments(value), line, True, decl.group(1),
+                                           a + decl.start(2)))
                 continue
             bind = BINDING_RE.match(seg_masked)
             if not bind:
@@ -276,9 +330,10 @@ def parse_elements(src: str) -> list[Element]:
             if CHILD_ELEMENT_RE.match(value_masked):
                 # `contentItem: Text { ... }`: the child is parsed on its own;
                 # record that the property is set.
-                el.bindings.append(Binding(bind.group(1), "<element>", line))
+                el.bindings.append(Binding(bind.group(1), "<element>", line, offset=a + bind.start(1)))
                 continue
-            el.bindings.append(Binding(bind.group(1), strip_comments(raw[bind.start(2) :]), line))
+            el.bindings.append(Binding(bind.group(1), strip_comments(raw[bind.start(2) :]), line,
+                                       offset=a + bind.start(1)))
         elements.append(el)
     return elements
 
@@ -566,12 +621,50 @@ class Finding:
         return f"{self.path}:{self.line}: [{self.rule}] {self.message}"
 
 
-RICH_ASSIGN_RE = re.compile(r"(?<![\w])textFormat\s*=(?!=)\s*([^;\n)}]+)")
+# On the masked source: `textFormat =` and `textFormat:` (not `::`, `==`).
+RICH_ASSIGN_RE = re.compile(r"(?<![\w$])textFormat\s*=(?![=>])")
+RICH_BIND_RE = re.compile(r"(?<![\w$])textFormat\s*:(?!:)")
+SET_PROPERTY_RE = re.compile(r"(?<![\w$])setProperty\s*\(\s*$")
 TOOLTIP_SHOW_RE = re.compile(r"(?<![\w.])ToolTip\.show\s*\(")
 
 
 def line_of(src: str, offset: int) -> int:
     return src.count("\n", 0, offset) + 1
+
+
+def expr_end(masked: str, start: int) -> int:
+    """End offset of the expression starting at `start`: the first depth-0
+    `;` or `,`, an unmatched closing bracket, or a line break that doesn't
+    continue the expression (same rule as element bodies)."""
+    depth = 0
+    k = start
+    while k < len(masked):
+        ch = masked[k]
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            if depth == 0:
+                return k
+            depth -= 1
+        elif depth == 0 and ch in ";,":
+            return k
+        elif depth == 0 and ch == "\n":
+            seg = masked[start:k].strip()
+            rest = masked[k + 1 :].lstrip()
+            joins = seg and (
+                seg.endswith(CONTINUES_AFTER) and not seg.endswith(("++", "--"))
+                or rest.startswith(CONTINUES_BEFORE) and not rest.startswith(("//", "/*"))
+            )
+            if not joins:
+                return k
+        k += 1
+    return k
+
+
+def string_literals(src: str) -> list[tuple[int, int, str]]:
+    """(open quote, close quote, content) of every string literal in code,
+    paired by the same scanner that masks the source."""
+    return [(q, close, src[q + 1 : close]) for q, close in scan_tokens(src)[2]]
 
 
 def lint_source(src: str, path: str, sinks: dict[str, dict[str, str]]) -> list[Finding]:
@@ -585,13 +678,50 @@ def lint_source(src: str, path: str, sinks: dict[str, dict[str, str]]) -> list[F
     def add(line: int, rule: str, message: str) -> None:
         findings.append(Finding(path, line, rule, message))
 
+    # Offsets of `textFormat:` bindings the element pass already checked.
+    format_offsets: set[int] = set()
+
+    def check_values(el: Element, what: str) -> None:
+        """A value source, interceptor, Binding, PropertyAction or animation
+        that targets textFormat: every value it can apply must be plain."""
+        values = [b for b in (el.get("value"), el.get("from"), el.get("to")) if b]
+        for b in values:
+            if not is_plain_format(b.value):
+                add(b.line, "rich-format",
+                    f"{what} sets textFormat to {b.value}, which renders markup; use Text.PlainText")
+        if el.on and not values:
+            # Behavior on textFormat, or an animation with no to/from: it
+            # only exists to change the format after creation.
+            add(el.line, "rich-format", f"{what} changes textFormat after creation; remove it")
+
     for el in parse_elements(src):
         t = el.short_type
         fmt = el.get("textFormat")
         fmt_plain = bool(fmt and PLAIN_FORMAT_RE.match(fmt.value))
 
-        if fmt and not fmt_plain:
-            add(fmt.line, "rich-format", f"textFormat: {fmt.value} renders markup; use Text.PlainText")
+        # `textFormat:` set on the element itself, also in a PropertyChanges.
+        # (`label.textFormat:` and `label { textFormat: }` are left to the
+        # source scan below.)
+        if fmt:
+            format_offsets.add(fmt.offset)
+            if not is_plain_format(fmt.value):
+                add(fmt.line, "rich-format", f"textFormat: {fmt.value} renders markup; use Text.PlainText")
+        # `Binding on textFormat { value: ... }`, `Behavior on textFormat`,
+        # `NumberAnimation on textFormat { to: ... }`.
+        if el.on.rsplit(".", 1)[-1] == "textFormat":
+            check_values(el, f"{t} on {el.on}")
+        # Binding / PropertyAction / PropertyAnimation with
+        # `property: "textFormat"` or `properties: "x,textFormat"`.
+        elif any(
+            b and STRING_LITERAL_RE.match(_strip_parens(b.value))
+            and "textFormat" in (n.strip() for n in _strip_parens(b.value)[1:-1].split(","))
+            for b in (el.get("property"), el.get("properties"))
+        ):
+            check_values(el, t)
+        # `property alias fmt: label.textFormat` hands the format to callers.
+        for b in el.bindings:
+            if b.declared and b.type == "alias" and re.fullmatch(r"[\w.]+\.textFormat", b.value.strip()):
+                add(b.line, "rich-format", f"alias {b.name} exposes {b.value.strip()}; don't alias textFormat")
 
         text_binding = el.get("text")
         literal = text_binding is None or bool(STRING_LITERAL_RE.match(_strip_parens(text_binding.value)))
@@ -621,12 +751,32 @@ def lint_source(src: str, path: str, sinks: dict[str, dict[str, str]]) -> list[F
                 add(b.line, "double-escape",
                     f"{t}.{b.name} already renders plain text; Safe.plain() would show entities")
 
-    # Imperative code: `label.textFormat = Text.RichText`, `ToolTip.show(name)`.
+    # Everything else that sets textFormat: `label.textFormat = X`,
+    # `label { textFormat: X }` in a PropertyChanges, `{ textFormat: X }`
+    # object literals, `x["textFormat"] = X`, `x.setProperty("textFormat", X)`.
+    def check_format(at: int, value_start: int, shown: str) -> None:
+        value = strip_comments(src[value_start : expr_end(masked, value_start)])
+        if not is_plain_format(value):
+            add(line_of(src, at), "rich-format",
+                f"{shown.format(value)} renders markup; use Text.PlainText")
+
     for m in RICH_ASSIGN_RE.finditer(masked):
-        value = strip_comments(src[m.start(1) : m.end(1)])
-        if not PLAIN_FORMAT_RE.match(value):
-            add(line_of(src, m.start()), "rich-format",
-                f"textFormat = {value} renders markup; use Text.PlainText")
+        check_format(m.start(), m.end(), "textFormat = {}")
+    for m in RICH_BIND_RE.finditer(masked):
+        if m.start() not in format_offsets:
+            check_format(m.start(), m.end(), "textFormat: {}")
+    for q, close, text in string_literals(src):
+        if text != "textFormat":
+            continue
+        after = masked[close + 1 :]
+        if re.match(r"\s*:(?!:)", after):  # { "textFormat": X }
+            check_format(q, close + 1 + re.match(r"\s*:", after).end(), '"textFormat": {}')
+        elif re.match(r"\s*\]\s*=(?![=>])", after) and masked[max(0, q - 64) : q].rstrip().endswith("["):
+            check_format(q, close + 1 + re.match(r"\s*\]\s*=", after).end(), '["textFormat"] = {}')
+        elif SET_PROPERTY_RE.search(masked[max(0, q - 64) : q]) and re.match(r"\s*,", after):
+            check_format(q, close + 1 + re.match(r"\s*,", after).end(), 'setProperty("textFormat", {})')
+
+    # `ToolTip.show(name)`.
     for m in TOOLTIP_SHOW_RE.finditer(masked):
         end = _balanced_call_end(src, m.end() - 1)
         args = src[m.end() : end - 1] if end > 0 else src[m.end() :]

@@ -6,8 +6,9 @@ import Quickshell.Io
 // `status` command and applies its schema 3 snapshot (contracts §4, §10).
 //
 // Every state property below is read-only for the UI by convention: only
-// this file writes them. Actions, optimistic overrides, confirmations,
-// activity polling and notifications are added by T31–T35.
+// this file writes them. Actions, optimistic overrides, confirmations and
+// notifications are added by T31, T32 and T35. Activity-tab polling
+// (`activity`, `recent`) is below (T33).
 Item {
   id: root
 
@@ -35,6 +36,17 @@ Item {
   // replace it with a function that records the argv instead.
   property var launcher: function (argv) { Quickshell.execDetached(argv) }
 
+  // Activity tab polling (contracts §5): the cheap `activity` command every
+  // activityIntervalMs while the tab is visible, and `recent` when it opens,
+  // then at most every recentIntervalMs. Tests shorten these.
+  property int activityIntervalMs: 2000
+  property int recentIntervalMs: 30000
+  // Consecutive bad activity/recent results before lastError is set, so one
+  // odd reply doesn't make the panel flicker.
+  property int activityErrorThreshold: 3
+  // Most active-file rows kept; the UI never shows more than a screenful.
+  property int activeFilesCap: 200
+
   // ---- settings (contracts §7), clamped ----------------------------------
   readonly property int refreshIntervalSec: intSetting("refreshIntervalSec", 30, 10, 3600)
   readonly property int recentFilesLimit: intSetting("recentFilesLimit", 25, 10, 100)
@@ -60,6 +72,9 @@ Item {
   property real progress: -1
   property var activeFiles: []
   property var recentFiles: []
+  // True when the last `recent` scan stopped at its limit, so the list may
+  // miss newer files (contracts §5). Not in §10 yet; added by T33.
+  property bool recentTruncated: false
   property var drive: ({ mounted: false, path: "", pending: false })
   property bool busy: false
   property bool refreshing: false
@@ -69,6 +84,8 @@ Item {
 
   readonly property bool startupRampActive: startupRamp.running
   readonly property bool signInPollActive: signInPoll.running
+  // True while the Activity tab is live: activity is polled and recent kept fresh.
+  readonly property bool activityActive: panelOpen && activityVisible && authenticated && running
 
   // ---- internals ---------------------------------------------------------
   property bool _refreshPending: false
@@ -79,6 +96,25 @@ Item {
   property int _progressMax: 0
   property var _tresorSigs: []
   property var _activeFileSigs: []
+  property var _recentFileSigs: []
+  // The exact error object the activity/recent debounce set, so it only
+  // ever clears its own error, never one from a status poll or an action.
+  property var _activityError: null
+  property bool _activityStarted: false
+  property bool _recentStarted: false
+  property bool _recentPending: false
+  property int _activityFailures: 0
+  property int _recentFailures: 0
+  // Date.now() when the last accepted `recent` run ended; 0 = never.
+  property real _recentLastEnd: 0
+  // The phase the last activity result implies ("idle" | "syncing" |
+  // "error"), to spot transitions; "" = none yet.
+  property string _activityState: ""
+  // Bumped when the tab closes or the account changes. A reply whose run
+  // started under an older generation is dropped when it lands.
+  property int _activityGeneration: 0
+  property int _activityRunGeneration: -1
+  property int _recentRunGeneration: -1
 
   readonly property var _tresorFields: [
     "id", "name", "rawName", "owner", "synced", "syncPath", "linkedPath",
@@ -88,6 +124,9 @@ Item {
   readonly property var _transferFields: ["status", "filesLeft", "errors"]
   readonly property var _activeFileFields: [
     "key", "tresorId", "tresorName", "fileName", "status", "progress", "localPath", "canOpen"
+  ]
+  readonly property var _recentFileFields: [
+    "key", "tresorId", "tresorName", "name", "folder", "path", "modifiedTs", "sizeBytes"
   ]
 
   // ---- settings helpers --------------------------------------------------
@@ -158,6 +197,49 @@ Item {
   function clearError() {
     lastError = null
     _lastErrorFromStatus = false
+    _activityError = null
+  }
+
+  function setActivityError(error) {
+    lastError = error
+    _lastErrorFromStatus = false
+    _activityError = error
+  }
+
+  // Clears lastError only while it is still the error the debounce set
+  // (identity, not content), so an error a status poll or an action set
+  // afterwards stays.
+  function _clearActivityError() {
+    if (_activityError === null || _activityFailures !== 0 || _recentFailures !== 0) return
+    if (lastError === _activityError) clearError()
+    else _activityError = null
+  }
+
+  // The tab closed: replies still running are dropped, the debounce starts
+  // over and its error banner goes away with the tab. The lists stay for
+  // when the tab opens again.
+  function _deactivateActivity() {
+    _activityGeneration++
+    _activityFailures = 0
+    _recentFailures = 0
+    _recentPending = false
+    _activityState = ""
+    _clearActivityError()
+  }
+
+  // Signed out or another account: nothing of the old account may show.
+  // Clears the lists and drops replies started before the change.
+  function _resetActivity() {
+    _deactivateActivity()
+    _activeFileSigs = []
+    activeFiles = []
+    _recentFileSigs = []
+    recentFiles = []
+    recentTruncated = false
+    _recentLastEnd = 0
+    // Forced, so a run still going (now dropped) queues a rerun for when it
+    // ends instead of leaving the tab empty until the next tick.
+    if (activityActive) fetchRecent(true)
   }
 
   // ---- polling -----------------------------------------------------------
@@ -215,19 +297,24 @@ Item {
       return false
     }
 
+    // The account first: a changed accountKey resets the Activity tab, and
+    // doing that before `authenticated`/`running` make the tab live means the
+    // first recent run is already the new account's.
+    account = str(snapshot.account)
+    accountKey = str(snapshot.accountKey)
     installed = snapshot.installed === true
     running = snapshot.running === true
     authenticated = snapshot.authenticated === true
     phase = str(snapshot.phase)
-    account = str(snapshot.account)
-    accountKey = str(snapshot.accountKey)
     restrictionState = str(snapshot.restrictionState)
     appPath = str(snapshot.appPath)
     syncRoot = str(snapshot.syncRoot)
     _applyDrive(snapshot.drive)
     _applyTotals(snapshot.totals)
     _applyTresors(snapshot.tresors)
-    if (Array.isArray(snapshot.activeFiles)) _applyActiveFiles(snapshot.activeFiles)
+    // While the Activity tab is live, `activity` owns the file rows; the
+    // snapshot's (usually empty) list would make them flicker.
+    if (Array.isArray(snapshot.activeFiles) && !activityActive) _applyActiveFiles(snapshot.activeFiles)
     _updateProgress()
     hasSnapshot = true
 
@@ -287,7 +374,7 @@ Item {
   }
 
   function _applyActiveFiles(list) {
-    var rows = objects(list)
+    var rows = objects(list).slice(0, Math.max(0, activeFilesCap))
     var sigs = []
     for (var i = 0; i < rows.length; i++) sigs.push(signature(rows[i], _activeFileFields))
     if (sameSignatures(sigs, _activeFileSigs)) return
@@ -416,9 +503,191 @@ Item {
     return true
   }
 
+  // ---- activity and recent (contracts §5) --------------------------------
+  // Parses an activity/recent reply. Returns the object, or an error (from
+  // makeError) when the reply is unusable.
+  function _parseReply(raw, stderr, listName) {
+    var text = String(raw || "").trim()
+    var reply = null
+    try {
+      reply = text === "" ? null : JSON.parse(text)
+    } catch (e) {
+      reply = null
+    }
+    if (!reply || typeof reply !== "object" || Array.isArray(reply))
+      return { failed: parseFailedError(stderr || text) }
+    if (reply.schema !== 3)
+      return { failed: parseFailedError("schema " + String(reply.schema)) }
+    if (reply.ok !== true || (reply.error && typeof reply.error === "object"))
+      return { failed: helperError(reply.error, stderr) }
+    if (!Array.isArray(reply[listName]))
+      return { failed: parseFailedError(listName + " missing") }
+    return { reply: reply }
+  }
+
+  // One bad result keeps the previous lists; only `activityErrorThreshold`
+  // consecutive ones surface lastError.
+  function _activityFailed(error) {
+    _activityFailures++
+    if (_activityFailures >= activityErrorThreshold) setActivityError(error)
+  }
+
+  function _recentFailed(error) {
+    _recentFailures++
+    if (_recentFailures >= activityErrorThreshold) setActivityError(error)
+  }
+
+  // One activity tick. Skipped while an action runs or waits (`busy`) and
+  // while the previous activity run is still going.
+  function pollActivity() {
+    if (!activityActive || busy || activityProcess.running) return false
+    _activityStarted = false
+    _activityRunGeneration = _activityGeneration
+    activityProcess.command = helperArgs(["activity"])
+    activityProcess.running = true
+    return true
+  }
+
+  function _activityFinished() {
+    if (_activityRunGeneration !== _activityGeneration) return
+    applyActivity(String(activityStdout.text || ""), String(activityStderr.text || ""))
+  }
+
+  function _activityStartFailed() {
+    if (_activityRunGeneration !== _activityGeneration) return
+    _activityFailed(parseFailedError("could not start " + String((helperCommand || [])[0] || "")))
+  }
+
+  // Applies `activeFiles` and totals.filesLeft/errors; every other snapshot
+  // field is left alone.
+  function applyActivity(raw, stderr) {
+    var parsed = _parseReply(raw, stderr, "activeFiles")
+    if (parsed.failed) {
+      _activityFailed(parsed.failed)
+      return false
+    }
+    var reply = parsed.reply
+    _activityFailures = 0
+    _applyActiveFiles(reply.activeFiles)
+    var t = reply.totals && typeof reply.totals === "object" ? reply.totals : {}
+    var filesLeft = num(t.filesLeft)
+    var errors = num(t.errors)
+    if (filesLeft !== totals.filesLeft || errors !== totals.errors)
+      totals = { filesLeft: filesLeft, errors: errors,
+                 syncedCount: totals.syncedCount, tresorCount: totals.tresorCount }
+    _updateProgress()
+    // Phase comes from `status`. When activity sees syncing or errors start
+    // or end, ask for a snapshot so the phase (and hero) catch up without
+    // waiting for the next regular poll. Other phases (stopped, restricted…)
+    // take precedence over these, so they never trigger it.
+    var state = errors > 0 ? "error" : (filesLeft > 0 ? "syncing" : "idle")
+    var follows = phase === "idle" || phase === "syncing" || phase === "error"
+    if (state !== _activityState) {
+      _activityState = state
+      if (follows && state !== phase && !busy) refresh()
+    }
+    _clearActivityError()
+    return true
+  }
+
+  // Fetches `recent`. Without `force` it runs only when the last run ended
+  // at least recentIntervalMs ago, and is skipped (not queued) while a run
+  // or an action is going, so a slow scan never runs back to back. A forced
+  // call during a run or an action is kept and runs once it is over.
+  function fetchRecent(force) {
+    if (!activityActive) return false
+    if (!force && _recentLastEnd > 0 && Date.now() - _recentLastEnd < recentIntervalMs)
+      return false
+    if (busy || recentProcess.running) {
+      if (force) _recentPending = true
+      return false
+    }
+    _recentPending = false
+    _recentStarted = false
+    _recentRunGeneration = _activityGeneration
+    recentProcess.command = helperArgs(["recent", "--limit", String(recentFilesLimit)])
+    recentProcess.running = true
+    return true
+  }
+
+  function _recentFinished() {
+    if (_recentRunGeneration !== _activityGeneration) {
+      _runPendingRecent()
+      return
+    }
+    _recentLastEnd = Date.now()
+    applyRecent(String(recentStdout.text || ""), String(recentStderr.text || ""))
+    _runPendingRecent()
+  }
+
+  function _recentStartFailed() {
+    if (_recentRunGeneration !== _activityGeneration) {
+      _runPendingRecent()
+      return
+    }
+    _recentLastEnd = Date.now()
+    _recentFailed(parseFailedError("could not start " + String((helperCommand || [])[0] || "")))
+    _runPendingRecent()
+  }
+
+  function _runPendingRecent() {
+    if (_recentPending) {
+      _recentPending = false
+      fetchRecent(true)
+    }
+  }
+
+  function applyRecent(raw, stderr) {
+    var parsed = _parseReply(raw, stderr, "recentFiles")
+    if (parsed.failed) {
+      _recentFailed(parsed.failed)
+      return false
+    }
+    var reply = parsed.reply
+    _recentFailures = 0
+    var rows = objects(reply.recentFiles).slice(0, recentFilesLimit)
+    var sigs = []
+    for (var i = 0; i < rows.length; i++) sigs.push(signature(rows[i], _recentFileFields))
+    if (!sameSignatures(sigs, _recentFileSigs)) {
+      _recentFileSigs = sigs
+      recentFiles = rows
+    }
+    recentTruncated = reply.truncated === true
+    _clearActivityError()
+    return true
+  }
+
   // ---- triggers ----------------------------------------------------------
   onPanelOpenChanged: if (panelOpen) refresh()
-  onAuthenticatedChanged: if (authenticated) signInPoll.stop()
+
+  // The tab became live (opened, or the daemon came up while it was open):
+  // fetch recent right away, unless it was fetched recently.
+  onActivityActiveChanged: {
+    if (activityActive) fetchRecent(false)
+    else _deactivateActivity()
+  }
+
+  // Signed out or another account signed in: drop the old account's rows.
+  onAccountKeyChanged: _resetActivity()
+  onAuthenticatedChanged: {
+    if (authenticated) signInPoll.stop()
+    else _resetActivity()
+  }
+
+  // An action finished: its files may have moved, so refresh recent now.
+  onBusyChanged: if (!busy && activityActive) fetchRecent(true)
+
+  Timer {
+    id: activityTimer
+    interval: root.activityIntervalMs
+    repeat: true
+    running: root.activityActive
+    triggeredOnStart: true
+    onTriggered: {
+      root.pollActivity()
+      root.fetchRecent(false)
+    }
+  }
 
   Timer {
     id: pollTimer
@@ -468,5 +737,27 @@ Item {
     onStarted: root._statusStarted = true
     onRunningChanged: if (!running && !root._statusStarted && root.refreshing) root._statusStartFailed()
     onExited: function(exitCode) { root._statusFinished(exitCode) }
+  }
+
+  Process {
+    id: activityProcess
+    running: false
+    command: []
+    stdout: StdioCollector { id: activityStdout; waitForEnd: true }
+    stderr: StdioCollector { id: activityStderr; waitForEnd: true }
+    onStarted: root._activityStarted = true
+    onRunningChanged: if (!running && !root._activityStarted) root._activityStartFailed()
+    onExited: root._activityFinished()
+  }
+
+  Process {
+    id: recentProcess
+    running: false
+    command: []
+    stdout: StdioCollector { id: recentStdout; waitForEnd: true }
+    stderr: StdioCollector { id: recentStderr; waitForEnd: true }
+    onStarted: root._recentStarted = true
+    onRunningChanged: if (!running && !root._recentStarted) root._recentStartFailed()
+    onExited: root._recentFinished()
   }
 }

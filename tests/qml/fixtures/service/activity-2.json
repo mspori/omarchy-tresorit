@@ -1,0 +1,21 @@
+{
+  "schema": 3,
+  "ok": true,
+  "totals": {
+    "filesLeft": 2,
+    "errors": 1
+  },
+  "activeFiles": [
+    {
+      "key": "0000000000000000000000000000000000000000000000000000000000000000",
+      "tresorId": "Documents",
+      "tresorName": "Documents",
+      "fileName": "file-0.txt",
+      "status": "uploading",
+      "progress": 0.5,
+      "localPath": "/home/u/Tresorit/Documents/file-0.txt",
+      "canOpen": true
+    }
+  ],
+  "error": null
+}

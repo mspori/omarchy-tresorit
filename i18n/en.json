@@ -11,6 +11,9 @@
   "hero.signingIn": "Signing in…",
   "hero.signingOut": "Signing out…",
   "hero.unlinking": "Unlinking this device…",
+  "hero.pause": "Pause syncing",
+  "hero.resume": "Resume syncing",
+  "hero.filesLeft": { "one": "%1 file left", "other": "%1 files left" },
 
   "phase.notInstalled": "Not installed",
   "phase.unavailable": "Can't reach Tresorit",

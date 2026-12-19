@@ -25,6 +25,7 @@ __all__ = [
     "folder_entry_count",
     "paths_overlap",
     "safe_local_file",
+    "validate_drive_folder",
     "validate_sync_folder",
     "validate_sync_root",
 ]
@@ -437,6 +438,66 @@ def validate_sync_root(
                 continue  # default layout: <root>/<name>
             if paths_overlap(resolved, existing):
                 raise PathPolicyError(code, text)
+    return resolved
+
+
+def validate_drive_folder(
+    raw: PathInput,
+    *,
+    home: PathInput,
+    synced_paths: Mapping[str, PathInput] | None,
+    remembered_paths: Mapping[str, PathInput] | None,
+    sync_root: PathInput | None,
+) -> Path:
+    """Check a folder to mount Tresorit Drive at and return its resolved path.
+
+    `~` expands from `home`. Raises `ValueError` when `home` is unusable and
+    `PathPolicyError` when the folder:
+    - is empty, has NUL/newlines, a `..` or a dangling symlink in its missing
+      part (`pathInvalid`), or is relative (`pathNotAbsolute`);
+    - is missing and so is its parent (`pathMissing`): the CLI creates only
+      the last folder;
+    - exists but isn't a directory (`pathNotDirectory`) or isn't empty
+      (`plugin.driveFolderNotEmpty`);
+    - is `/`, `home` or above it, a system location, a whole drive or the
+      Tresorit install dir (`CLIInvalidDriveMountPath`, the original
+      `plugin.path*` code in `detail`: those messages talk about syncing);
+    - isn't writable (`pathNotWritable`; for a missing folder, its parent);
+    - is inside or contains a synced or remembered tresor folder or the sync
+      root, which holds the default tresor folders (`plugin.driveOverlapsTresor`).
+
+    Only checks; it creates nothing. Callers compare against the current
+    Drive mount by string first: this stats the path, and stat()ing a hung
+    FUSE mount would hang.
+    """
+    home_path = _home_path(home)
+    candidate, text = _check_raw(raw, home_path)
+    resolved, existing = _resolve_missing(candidate, text)
+    if existing != resolved and existing != resolved.parent:
+        raise PathPolicyError("plugin.pathMissing", str(resolved.parent))
+    try:
+        _check_location(resolved, existing, home_path, text)
+    except PathPolicyError as error:
+        raise PathPolicyError("CLIInvalidDriveMountPath", f"{error.code}: {text}") from error
+    _check_access(existing, text)
+    overlapping = [
+        *_others(synced_paths, None, home_path),
+        *_others(remembered_paths, None, home_path),
+    ]
+    root = _resolve_loose(sync_root, home_path)
+    if root is not None and not _inside(home_path, root):  # a root of ~ or / is unusable anyway
+        overlapping.append(root)
+    for folder in overlapping:
+        if paths_overlap(resolved, folder):
+            raise PathPolicyError("plugin.driveOverlapsTresor", text)
+    if existing == resolved:
+        try:
+            if folder_entry_count(resolved, limit=1):
+                raise PathPolicyError("plugin.driveFolderNotEmpty", text)
+        except PermissionError as error:
+            raise PathPolicyError("plugin.pathNotWritable", text) from error
+        except OSError as error:
+            raise PathPolicyError("plugin.pathInvalid", text) from error
     return resolved
 
 

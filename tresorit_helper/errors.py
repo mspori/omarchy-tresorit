@@ -188,6 +188,15 @@ PLUGIN_ERRORS: dict[str, tuple[str, str]] = dict([
         "pathSameAsCurrent",
         "This tresor already syncs to this folder. Choose a different folder to move it to.",
     ),
+    # Tresorit Drive folder (paths.validate_drive_folder).
+    _plugin(
+        "driveFolderNotEmpty",
+        "Tresorit Drive needs an empty folder. Choose an empty folder or a new one.",
+    ),
+    _plugin(
+        "driveOverlapsTresor",
+        "Tresorit Drive can't be inside your Tresorit folders or contain them. Choose a different folder.",
+    ),
     _plugin(
         "syncRootInvalid",
         "Your Tresorit folder can't be used. Choose a different one in the plugin settings.",

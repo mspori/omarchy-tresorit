@@ -1,0 +1,3 @@
+Error code:	CLIVersionMismatch
+Description:	The command line client and the daemon versions do not match
+Trace:	-

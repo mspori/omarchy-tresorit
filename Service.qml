@@ -5,10 +5,13 @@ import Quickshell.Io
 // Tresorit state for the panel: reads the settings, polls the helper's
 // `status` command and applies its schema 3 snapshot (contracts §4, §10).
 //
+// User actions (contracts §2, §3) run through the helper one at a time, with
+// optimistic overrides of `phase`, the tresor rows' `pending` and
+// `drive.pending` until a snapshot shows the result.
+//
 // Every state property below is read-only for the UI by convention: only
-// this file writes them. Actions, optimistic overrides, confirmations and
-// notifications are added by T31, T32 and T35. Activity-tab polling
-// (`activity`, `recent`) is below (T33).
+// this file writes them. Confirmations and notifications are added by T32
+// and T35. Activity-tab polling (`activity`, `recent`) is below (T33).
 Item {
   id: root
 
@@ -25,6 +28,21 @@ Item {
   // startupRampTicks ticks (2 s × 15 = 30 s, as the Dropbox panel does).
   property int startupRampIntervalMs: 2000
   property int startupRampTicks: 15
+
+  // A status run that takes longer than this is killed (plugin.timeout).
+  property int statusTimeoutMs: 60000
+
+  // After an action: refresh after settleFirstMs, then every settleIntervalMs
+  // for settleTicks more refreshes; then optimistic state left from finished
+  // actions is dropped. A notice clears after noticeMs.
+  property int settleFirstMs: 900
+  property int settleIntervalMs: 1400
+  property int settleTicks: 5
+  property int noticeMs: 2500
+
+  // An action run that takes longer than this is killed and reported as
+  // indeterminate: above the helper's own 60 s mutation timeout plus grace.
+  property int actionTimeoutMs: 90000
 
   // Sign-in fast poll: after signIn() opens the terminal, poll every
   // signInPollIntervalMs until `authenticated` is true, for at most
@@ -58,7 +76,9 @@ Item {
   // ---- state (contracts §10) ---------------------------------------------
   // False until the first valid snapshot arrived; `phase` is "" until then.
   property bool hasSnapshot: false
-  property string phase: ""
+  // The snapshot's phase with the optimistic daemon state applied (only
+  // pausing overrides it; see effectivePhase()).
+  readonly property string phase: effectivePhase(_snapshotPhase, _daemonOpt)
   property bool installed: false
   property bool running: false
   property bool authenticated: false
@@ -76,7 +96,13 @@ Item {
   // miss newer files (contracts §5). Not in §10 yet; added by T33.
   property bool recentTruncated: false
   property var drive: ({ mounted: false, path: "", pending: false })
-  property bool busy: false
+  // True while an action runs or waits in the queue.
+  readonly property bool busy: _actionActive || _queuedAction !== null
+  // A service-level change in progress, for the hero ("Starting sync…"):
+  // "" | "starting" | "stopping" | "signingIn" | "signingOut" | "unlinking".
+  // See pendingActionFor().
+  readonly property string pendingAction: pendingActionFor(_daemonOpt, _currentAction, _actionActive,
+                                                           signInPollActive)
   property bool refreshing: false
   property var lastError: null
   property var notice: null
@@ -115,6 +141,35 @@ Item {
   property int _activityGeneration: 0
   property int _activityRunGeneration: -1
   property int _recentRunGeneration: -1
+  property bool _statusTimedOut: false
+
+  // Snapshot values before optimistic overrides.
+  property string _snapshotPhase: ""
+  property var _snapshotTresors: []
+  property var _snapshotDrive: ({ mounted: false, path: "" })
+
+  // Optimistic state. Each entry remembers the action that set it (`owner`)
+  // and is `armed` once that action finished, so the end of the settle
+  // window only drops entries whose action is done.
+  //   _daemonOpt: null | {running, owner, armed}
+  //   _driveOpt:  null | {mounted, owner, armed}
+  //   _tresorOpt: {tresorId: {pending, path, useDefault, owner, armed}}
+  property var _daemonOpt: null
+  property var _driveOpt: null
+  property var _tresorOpt: ({})
+
+  // The running action and at most one waiting action:
+  //   {id, key, command, argv, confirmedArgv, args, opt}
+  property var _currentAction: null
+  property var _queuedAction: null
+  property bool _actionActive: false
+  property bool _actionStarted: false
+  // True from a watchdog kill until the killed run has exited.
+  property bool _actionKilling: false
+  // The last indeterminate result: {action, error}, cleared with its error
+  // once a snapshot shows that action's target reached.
+  property var _indeterminate: null
+  property int _actionSeq: 0
 
   readonly property var _tresorFields: [
     "id", "name", "rawName", "owner", "synced", "syncPath", "linkedPath",
@@ -169,6 +224,12 @@ Item {
   function elide(text) {
     var value = String(text || "").replace(/\s+/g, " ").trim()
     return value.length > 240 ? value.substring(0, 239) + "…" : value
+  }
+
+  // Milliseconds as seconds for an error detail: "90", "0.4"; never below
+  // "0.1", so a tiny test timeout doesn't read "0 s".
+  function secondsText(ms) {
+    return String(Math.max(1, Math.round(Number(ms) / 100)) / 10)
   }
 
   function makeError(messageKey, message, detail) {
@@ -245,33 +306,67 @@ Item {
   // ---- polling -----------------------------------------------------------
   // Coalesces: while a status run is active, further calls only mark one
   // rerun that starts when the current run ends.
+  // An action that runs also holds polls back until it ends.
   function refresh() {
-    if (statusProcess.running) {
+    if (statusProcess.running || refreshing || _actionActive) {
       _refreshPending = true
       return
     }
     _refreshPending = false
     _statusStarted = false
+    _statusTimedOut = false
     refreshing = true
     statusProcess.command = helperArgs(["status"])
     statusProcess.running = true
+    statusWatchdog.restart()
   }
 
   function _statusFinished(exitCode) {
-    var stdout = String(statusStdout.text || "")
-    var stderr = String(statusStderr.text || "")
-    // The helper's JSON is the truth; the exit code only matters for logs.
-    applySnapshot(stdout, stderr)
+    statusWatchdog.stop()
+    if (_statusTimedOut) {
+      // Killed by the watchdog: its output is incomplete, the error is set.
+      _statusTimedOut = false
+    } else {
+      const stdout = String(statusStdout.text || "")
+      const stderr = String(statusStderr.text || "")
+      // The helper's JSON is the truth; the exit code only matters for logs.
+      applySnapshot(stdout, stderr)
+    }
     refreshing = false
-    if (_refreshPending) refresh()
+    _pump()
   }
 
   // The helper never started (e.g. python3 missing): no exited() follows, so
   // finish the run here instead of leaving `refreshing` stuck.
   function _statusStartFailed() {
+    statusWatchdog.stop()
     setStatusError(parseFailedError("could not start " + String((helperCommand || [])[0] || "")))
     refreshing = false
     _refreshPending = false
+    _pump()
+  }
+
+  // A hung helper: kill it so the panel doesn't freeze on stale data. The
+  // exited() that follows ends the run; the next poll runs as usual.
+  function _statusHung() {
+    if (!statusProcess.running) return
+    _statusTimedOut = true
+    setStatusError(makeError("error.plugin.timeout", "Tresorit didn't answer in time",
+                             "status took longer than " + secondsText(statusTimeoutMs) + " s"))
+    statusProcess.running = false
+  }
+
+  // Starts what waits once nothing runs: a queued action first, then a
+  // refresh asked for meanwhile.
+  function _pump() {
+    if (statusProcess.running || refreshing || _actionActive) return
+    if (_queuedAction !== null && !_actionKilling) {
+      const next = _queuedAction
+      _queuedAction = null
+      _launchAction(next)
+      return
+    }
+    if (_refreshPending) refresh()
   }
 
   // ---- applying a snapshot (contracts §4) --------------------------------
@@ -305,7 +400,7 @@ Item {
     installed = snapshot.installed === true
     running = snapshot.running === true
     authenticated = snapshot.authenticated === true
-    phase = str(snapshot.phase)
+    _snapshotPhase = str(snapshot.phase)
     restrictionState = str(snapshot.restrictionState)
     appPath = str(snapshot.appPath)
     syncRoot = str(snapshot.syncRoot)
@@ -316,6 +411,7 @@ Item {
     // snapshot's (usually empty) list would make them flicker.
     if (Array.isArray(snapshot.activeFiles) && !activityActive) _applyActiveFiles(snapshot.activeFiles)
     _updateProgress()
+    _reconcileOptimistic()
     hasSnapshot = true
 
     if (snapshot.error && typeof snapshot.error === "object")
@@ -370,6 +466,21 @@ Item {
     // Same rows as before: keep the old array so lists don't rebuild.
     if (sameSignatures(sigs, _tresorSigs)) return
     _tresorSigs = sigs
+    _snapshotTresors = rows
+    _publishTresors()
+  }
+
+  // The exposed rows: snapshot rows plus `pending` ("" when none).
+  function _publishTresors() {
+    const rows = []
+    for (let i = 0; i < _snapshotTresors.length; i++) {
+      const source = _snapshotTresors[i]
+      const row = {}
+      for (const k in source) row[k] = source[k]
+      const opt = _tresorOpt[str(source.id)]
+      row.pending = opt ? opt.pending : ""
+      rows.push(row)
+    }
     tresors = rows
   }
 
@@ -397,10 +508,16 @@ Item {
 
   function _applyDrive(value) {
     var d = value && typeof value === "object" ? value : {}
-    var mounted = d.mounted === true
-    var path = str(d.path)
-    if (mounted !== drive.mounted || path !== drive.path)
-      drive = { mounted: mounted, path: path, pending: drive.pending === true }
+    _snapshotDrive = { mounted: d.mounted === true, path: str(d.path) }
+    _publishDrive()
+  }
+
+  function _publishDrive() {
+    const mounted = _snapshotDrive.mounted
+    const path = _snapshotDrive.path
+    const pending = _driveOpt !== null
+    if (mounted !== drive.mounted || path !== drive.path || pending !== drive.pending)
+      drive = { mounted: mounted, path: path, pending: pending }
   }
 
   // Progress of the current syncing run: the largest filesLeft seen in the
@@ -408,7 +525,7 @@ Item {
   // unknown. TODO(T47): switch to Model.progressValue (T28) once Model.js on
   // this branch is v2.
   function _updateProgress() {
-    if (phase !== "syncing") {
+    if (_snapshotPhase !== "syncing") {
       _progressMax = 0
       progress = -1
       return
@@ -420,6 +537,441 @@ Item {
     }
     _progressMax = Math.max(_progressMax, left)
     progress = 1 - left / _progressMax
+  }
+
+  // ---- optimistic state ------------------------------------------------
+  // Pausing shows `stopped` at once. Resuming keeps the snapshot's phase
+  // until a snapshot shows the daemon running; meanwhile pendingAction is
+  // "starting", which the hero reads ("Starting sync…").
+  function effectivePhase(snapshotPhase, daemonOpt) {
+    if (!daemonOpt || daemonOpt.running || snapshotPhase === "" || snapshotPhase === "notInstalled"
+        || snapshotPhase === "unavailable")
+      return snapshotPhase
+    return "stopped"
+  }
+
+  // "starting"/"stopping" while the daemon change is pending (from the click
+  // until a snapshot shows it, the action fails or the settle window ends),
+  // "signingOut"/"unlinking" while that action runs, "signingIn" while the
+  // sign-in poll runs and no action does.
+  function pendingActionFor(daemonOpt, action, active, signingIn) {
+    if (daemonOpt) return daemonOpt.running ? "starting" : "stopping"
+    if (active && action)
+      return Object.prototype.hasOwnProperty.call(_pendingActions, action.command)
+        ? _pendingActions[action.command] : ""
+    return signingIn ? "signingIn" : ""
+  }
+
+  function samePath(a, b) {
+    const x = str(a).replace(/\/+$/, "")
+    const y = str(b).replace(/\/+$/, "")
+    return x !== "" && x === y
+  }
+
+  function _findSnapshotTresor(id) {
+    for (let i = 0; i < _snapshotTresors.length; i++)
+      if (str(_snapshotTresors[i].id) === id) return _snapshotTresors[i]
+    return null
+  }
+
+  function _tresorReached(opt, row) {
+    if (opt.pending === "enabling") return row.synced === true
+    if (opt.pending === "disabling") return row.synced !== true
+    if (opt.pending === "forgetting") return str(row.linkedPath) === ""
+    if (opt.pending === "moving")
+      return row.synced === true
+        && (opt.useDefault ? row.usesDefaultPath === true : samePath(row.syncPath, opt.path))
+    return true
+  }
+
+  // Whether the snapshot shows what an action set out to do. Sign-out and
+  // unlink are reached once signed out; an action without a target never is.
+  function _targetReached(action) {
+    const opt = action.opt || {}
+    if (opt.daemon !== undefined) return running === opt.daemon
+    if (opt.drive !== undefined) return _snapshotDrive.mounted === opt.drive
+    if (opt.tresor) {
+      const row = _findSnapshotTresor(opt.tresor.id)
+      return !!row && _tresorReached({ pending: opt.tresor.pending, path: str(opt.tresor.path),
+                                       useDefault: opt.tresor.useDefault === true }, row)
+    }
+    if (action.command === "logout" || action.command === "unlink") return !authenticated
+    return false
+  }
+
+  // Drops the optimistic state the snapshot shows as reached. An
+  // indeterminate error (from the envelope or the watchdog) is cleared once
+  // its action's target was reached.
+  function _reconcileOptimistic() {
+    if (_daemonOpt && running === _daemonOpt.running) _daemonOpt = null
+    if (_driveOpt && _snapshotDrive.mounted === _driveOpt.mounted) {
+      _driveOpt = null
+      _publishDrive()
+    }
+    const next = {}
+    let tresorsChanged = false
+    for (const id in _tresorOpt) {
+      const entry = _tresorOpt[id]
+      const row = _findSnapshotTresor(id)
+      if (row && !_tresorReached(entry, row)) {
+        next[id] = entry
+        continue
+      }
+      tresorsChanged = true
+    }
+    if (tresorsChanged) {
+      _tresorOpt = next
+      _publishTresors()
+    }
+    if (_indeterminate && _targetReached(_indeterminate.action)) {
+      if (lastError === _indeterminate.error) clearError()
+      _indeterminate = null
+    }
+  }
+
+  // Applies the optimistic state of an action when it is requested.
+  function _setOptimistic(action) {
+    const opt = action.opt || {}
+    if (opt.daemon !== undefined)
+      _daemonOpt = { running: opt.daemon, owner: action.id, armed: false }
+    if (opt.drive !== undefined) {
+      _driveOpt = { mounted: opt.drive, owner: action.id, armed: false }
+      _publishDrive()
+    }
+    if (opt.tresor) {
+      const next = {}
+      for (const id in _tresorOpt) next[id] = _tresorOpt[id]
+      next[opt.tresor.id] = { pending: opt.tresor.pending, path: str(opt.tresor.path),
+                              useDefault: opt.tresor.useDefault === true,
+                              owner: action.id, armed: false }
+      _tresorOpt = next
+      _publishTresors()
+    }
+  }
+
+  // Drops (`which` = "owner": the action failed) or arms (`which` = "arm":
+  // the action finished) one action's entries; `which` = "armed" drops every
+  // armed entry (end of the settle window).
+  function _updateOptimistic(which, owner) {
+    const hit = function (entry) {
+      return which === "armed" ? entry.armed === true : entry.owner === owner
+    }
+    const arm = function (entry) {
+      const copy = {}
+      for (const k in entry) copy[k] = entry[k]
+      copy.armed = true
+      return copy
+    }
+    const dropping = which !== "arm"
+    if (_daemonOpt && hit(_daemonOpt)) _daemonOpt = dropping ? null : arm(_daemonOpt)
+    if (_driveOpt && hit(_driveOpt)) {
+      _driveOpt = dropping ? null : arm(_driveOpt)
+      _publishDrive()
+    }
+    const next = {}
+    let changed = false
+    for (const id in _tresorOpt) {
+      const entry = _tresorOpt[id]
+      if (!hit(entry)) {
+        next[id] = entry
+        continue
+      }
+      changed = true
+      if (!dropping) next[id] = arm(entry)
+    }
+    if (changed) {
+      _tresorOpt = next
+      if (dropping) _publishTresors()
+    }
+  }
+
+  // ---- actions (contracts §2, §3) --------------------------------------
+  readonly property var _pendingActions: ({
+    "logout": "signingOut",
+    "unlink": "unlinking"
+  })
+
+  // English fallbacks for the notice after a finished action; the UI shows
+  // strings.t(messageKey).
+  readonly property var _notices: ({
+    "start": { messageKey: "action.daemonStarted", message: "Tresorit is running" },
+    "stop": { messageKey: "action.daemonStopped", message: "Syncing paused" },
+    "sync-enable": { messageKey: "action.syncStarted", message: "Syncing started" },
+    "sync-disable": { messageKey: "action.syncStopped", message: "Syncing stopped. Your files stay on this device" },
+    "sync-move": { messageKey: "action.syncMoved", message: "Sync folder changed" },
+    "forget": { messageKey: "action.folderForgotten", message: "Folder forgotten" },
+    "drive-mount": { messageKey: "action.driveMounted", message: "Tresorit Drive mounted" },
+    "drive-unmount": { messageKey: "action.driveUnmounted", message: "Tresorit Drive unmounted" },
+    "logout": { messageKey: "action.signedOut", message: "Signed out" },
+    "unlink": { messageKey: "action.deviceUnlinked", message: "Device unlinked. Your files stay on this device" }
+  })
+
+  function usableError(error) {
+    return !!error && typeof error === "object" && typeof error.messageKey === "string"
+      && error.messageKey !== ""
+  }
+
+  function unknownError(detail) {
+    return makeError("error.plugin.unknown", "Something went wrong", detail)
+  }
+
+  function indeterminateError(detail) {
+    return makeError("error.plugin.indeterminate", "Tresorit didn't confirm the change in time", detail)
+  }
+
+  function showNotice(messageKey, message) {
+    notice = { messageKey: messageKey, message: message }
+    noticeTimer.restart()
+  }
+
+  // Queues one action. `spec`: {command, target, options, needsKey, args,
+  // opt}. The argument list is the command, `--account-key K` when needed,
+  // the options, then `-- <target>` (contracts §2: ids can start with "-").
+  // Returns false, with a notice or an error saying why, when it is refused:
+  // no snapshot yet, Tresorit isn't installed, no account key (signed out),
+  // the same action for the same target already runs or waits, or another
+  // action already waits.
+  function _request(spec) {
+    if (!hasSnapshot) {
+      showNotice("action.notReady", "Tresorit is still loading. Try again in a moment")
+      return false
+    }
+    if (!installed) {
+      lastError = makeError("error.plugin.notInstalled", "Tresorit isn't installed", "")
+      _lastErrorFromStatus = false
+      return false
+    }
+    if (spec.needsKey && accountKey === "") {
+      showNotice("action.signInFirst", "Sign in to Tresorit first")
+      return false
+    }
+    const target = str(spec.target)
+    const key = spec.command + "\u0001" + target
+    const busyNow = statusProcess.running || refreshing || _actionActive || _actionKilling
+    if ((_currentAction && _currentAction.key === key)
+        || (_queuedAction && _queuedAction.key === key)
+        || (busyNow && _queuedAction !== null)) {
+      showNotice("action.waitForChange", "Wait for the current change to finish")
+      return false
+    }
+    const head = [spec.command]
+    if (spec.needsKey) head.push("--account-key", accountKey)
+    const options = head.concat(spec.options || [])
+    const tail = target !== "" ? ["--", target] : []
+    _actionSeq += 1
+    const action = {
+      id: _actionSeq,
+      key: key,
+      command: spec.command,
+      argv: options.concat(tail),
+      confirmedArgv: options.concat(["--confirmed"], tail),
+      args: spec.args || {},
+      opt: spec.opt || {}
+    }
+    // A new request clears the previous action's error; a queued action
+    // starting later doesn't, so an error set meanwhile stays visible.
+    if (!_lastErrorFromStatus) clearError()
+    _indeterminate = null
+    _setOptimistic(action)
+    if (busyNow) _queuedAction = action
+    else _launchAction(action)
+    return true
+  }
+
+  function _launchAction(action) {
+    _currentAction = action
+    _actionActive = true
+    _actionStarted = false
+    actionProcess.command = helperArgs(action.argv)
+    actionProcess.running = true
+    actionWatchdog.restart()
+  }
+
+  function _actionFinished(exitCode) {
+    actionWatchdog.stop()
+    if (_actionKilling) {
+      // The run the watchdog killed: it was already handled.
+      _actionKilling = false
+      _pump()
+      return
+    }
+    const action = _currentAction
+    const stdout = String(actionStdout.text || "")
+    const stderr = String(actionStderr.text || "")
+    _currentAction = null
+    _actionActive = false
+    if (action) applyEnvelope(action, stdout, stderr)
+    _pump()
+  }
+
+  function _actionStartFailed() {
+    actionWatchdog.stop()
+    const action = _currentAction
+    _currentAction = null
+    _actionActive = false
+    if (action) _actionFailed(action, unknownError("could not start " + String((helperCommand || [])[0] || "")))
+    _pump()
+  }
+
+  // A hung action helper (above its own mutation timeout): kill it, end the
+  // action as indeterminate and look at the real state. The killed run's
+  // late output is ignored; nothing else launches until it has exited.
+  function _actionHung() {
+    if (!_actionActive || !actionProcess.running) return
+    const action = _currentAction
+    _actionKilling = true
+    _currentAction = null
+    _actionActive = false
+    if (action) {
+      _actionFailed(action, indeterminateError(
+        action.command + " took longer than " + secondsText(actionTimeoutMs) + " s"))
+      // It may still have happened: clear the error once a snapshot shows it.
+      _indeterminate = { action: action, error: lastError }
+    }
+    actionProcess.running = false
+    refresh()
+  }
+
+  function _actionFailed(action, error) {
+    _updateOptimistic("owner", action.id)
+    lastError = error
+    _lastErrorFromStatus = false
+  }
+
+  // Handles the action result envelope (contracts §3). The JSON is the
+  // truth; the exit code only matters for logs.
+  function applyEnvelope(action, raw, stderr) {
+    const text = String(raw || "").trim()
+    let envelope = null
+    try {
+      envelope = text === "" ? null : JSON.parse(text)
+    } catch (e) {
+      envelope = null
+    }
+    const results = ["done", "needs-confirmation", "indeterminate", "failed"]
+    if (!envelope || typeof envelope !== "object" || Array.isArray(envelope)
+        || envelope.schema !== 3 || results.indexOf(envelope.result) === -1) {
+      _actionFailed(action, unknownError(String(stderr || "").trim() || text))
+      return
+    }
+
+    if (envelope.result === "done") {
+      _updateOptimistic("arm", action.id)
+      const done = _notices[action.command]
+      if (done) showNotice(done.messageKey, done.message)
+      _startSettle()
+    } else if (envelope.result === "failed") {
+      _actionFailed(action, usableError(envelope.error)
+                    ? helperError(envelope.error, stderr)
+                    : unknownError(String(stderr || "").trim()))
+    } else if (envelope.result === "indeterminate") {
+      // It may have happened: keep the optimistic state and keep polling.
+      // The error goes away when a snapshot shows the target reached.
+      _updateOptimistic("arm", action.id)
+      lastError = usableError(envelope.error)
+        ? helperError(envelope.error, stderr)
+        : indeterminateError(String(stderr || "").trim())
+      _lastErrorFromStatus = false
+      _indeterminate = { action: action, error: lastError }
+      _startSettle()
+    } else {
+      // needs-confirmation: nothing happened yet. T32 shows the dialog and
+      // runs `confirmedArgv` (argv with --confirmed before the `--`).
+      _updateOptimistic("owner", action.id)
+      const confirmation = envelope.confirmation && typeof envelope.confirmation === "object"
+        ? envelope.confirmation : {}
+      const pending = {}
+      for (const k in confirmation) pending[k] = confirmation[k]
+      pending.action = action.command
+      pending.args = action.args
+      pending.argv = action.argv.slice()
+      pending.confirmedArgv = action.confirmedArgv.slice()
+      pendingConfirmation = pending
+    }
+  }
+
+  function _startSettle() {
+    settleTimer.stop()
+    settleTimer.ticks = 0
+    settleFirst.restart()
+  }
+
+  function _settleEnded() {
+    _updateOptimistic("armed")
+  }
+
+  // ---- action methods (contracts §10) ----------------------------------
+  // Each returns true when the action was queued, false when it was refused
+  // (with a notice or lastError saying why) or its arguments are empty.
+  function startDaemon() {
+    return _request({ command: "start", opt: { daemon: true } })
+  }
+
+  function stopDaemon() {
+    return _request({ command: "stop", opt: { daemon: false } })
+  }
+
+  // Follows the optimistic state, so a second click undoes the first.
+  function toggleDaemon() {
+    const active = _daemonOpt ? _daemonOpt.running : running
+    return active ? stopDaemon() : startDaemon()
+  }
+
+  function enableSync(tresorId, path) {
+    const id = str(tresorId)
+    const folder = str(path)
+    if (id === "") return false
+    return _request({ command: "sync-enable", target: id, needsKey: true,
+                      options: folder !== "" ? ["--path", folder] : [],
+                      args: folder !== "" ? { tresorId: id, path: folder } : { tresorId: id },
+                      opt: { tresor: { id: id, pending: "enabling", path: folder } } })
+  }
+
+  function disableSync(tresorId) {
+    const id = str(tresorId)
+    if (id === "") return false
+    return _request({ command: "sync-disable", target: id, args: { tresorId: id },
+                      opt: { tresor: { id: id, pending: "disabling" } } })
+  }
+
+  function moveSync(tresorId, path) {
+    const id = str(tresorId)
+    const folder = str(path)
+    if (id === "" || folder === "") return false
+    return _request({ command: "sync-move", target: id, needsKey: true, options: ["--path", folder],
+                      args: { tresorId: id, path: folder },
+                      opt: { tresor: { id: id, pending: "moving", path: folder } } })
+  }
+
+  function useDefaultLocation(tresorId) {
+    const id = str(tresorId)
+    if (id === "") return false
+    return _request({ command: "sync-move", target: id, needsKey: true, options: ["--default"],
+                      args: { tresorId: id, useDefault: true },
+                      opt: { tresor: { id: id, pending: "moving", useDefault: true } } })
+  }
+
+  function forgetFolder(tresorId) {
+    const id = str(tresorId)
+    if (id === "") return false
+    return _request({ command: "forget", target: id, needsKey: true, args: { tresorId: id },
+                      opt: { tresor: { id: id, pending: "forgetting" } } })
+  }
+
+  function mountDrive() {
+    return _request({ command: "drive-mount", opt: { drive: true } })
+  }
+
+  function unmountDrive() {
+    return _request({ command: "drive-unmount", opt: { drive: false } })
+  }
+
+  function signOut() {
+    return _request({ command: "logout" })
+  }
+
+  function unlinkDevice() {
+    return _request({ command: "unlink", needsKey: true })
   }
 
   // ---- launchers (contracts §14) -----------------------------------------
@@ -581,10 +1133,12 @@ Item {
     // waiting for the next regular poll. Other phases (stopped, restricted…)
     // take precedence over these, so they never trigger it.
     var state = errors > 0 ? "error" : (filesLeft > 0 ? "syncing" : "idle")
-    var follows = phase === "idle" || phase === "syncing" || phase === "error"
+    // The snapshot's phase, not the optimistic one: this compares what
+    // status last said with what activity sees now.
+    var follows = _snapshotPhase === "idle" || _snapshotPhase === "syncing" || _snapshotPhase === "error"
     if (state !== _activityState) {
       _activityState = state
-      if (follows && state !== phase && !busy) refresh()
+      if (follows && state !== _snapshotPhase && !busy) refresh()
     }
     _clearActivityError()
     return true
@@ -726,6 +1280,65 @@ Item {
       root.refresh()
       if (ticks >= root.signInPollTicks) signInPoll.stop()
     }
+  }
+
+  Timer {
+    id: statusWatchdog
+    interval: root.statusTimeoutMs
+    repeat: false
+    onTriggered: root._statusHung()
+  }
+
+  Timer {
+    id: settleFirst
+    interval: root.settleFirstMs
+    repeat: false
+    onTriggered: {
+      root.refresh()
+      settleTimer.ticks = 0
+      settleTimer.restart()
+    }
+  }
+
+  Timer {
+    id: settleTimer
+    property int ticks: 0
+    interval: root.settleIntervalMs
+    repeat: true
+    onTriggered: {
+      ticks += 1
+      root.refresh()
+      if (ticks >= root.settleTicks) {
+        stop()
+        ticks = 0
+        root._settleEnded()
+      }
+    }
+  }
+
+  Timer {
+    id: actionWatchdog
+    interval: root.actionTimeoutMs
+    repeat: false
+    onTriggered: root._actionHung()
+  }
+
+  Timer {
+    id: noticeTimer
+    interval: root.noticeMs
+    repeat: false
+    onTriggered: root.notice = null
+  }
+
+  Process {
+    id: actionProcess
+    running: false
+    command: []
+    stdout: StdioCollector { id: actionStdout; waitForEnd: true }
+    stderr: StdioCollector { id: actionStderr; waitForEnd: true }
+    onStarted: root._actionStarted = true
+    onRunningChanged: if (!running && !root._actionStarted && root._actionActive) root._actionStartFailed()
+    onExited: function(exitCode) { root._actionFinished(exitCode) }
   }
 
   Process {

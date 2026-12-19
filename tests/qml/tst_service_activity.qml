@@ -22,12 +22,15 @@ TestCase {
   }
 
   // A helper command that answers status, activity and recent with the given
-  // fixtures. delays: optional {command: seconds}.
+  // fixtures, and `drive-mount` with a done envelope: tests run that action
+  // to make `busy` true (it is a binding on the action queue).
+  // delays: optional {command: seconds}.
   function fake(log, statusFile, activityFile, recentFile, delays) {
     var cmd = ["python3", "-I", repo + "/tests/qml/fake-helper.py", "--log", log,
                "--fixture", fixture(statusFile),
                "--map", "activity=" + fixture(activityFile || "activity-6.json"),
-               "--map", "recent=" + fixture(recentFile || "recent.json")]
+               "--map", "recent=" + fixture(recentFile || "recent.json"),
+               "--map", "drive-mount=" + fixture("envelope-done.json")]
     for (var command in (delays || {})) cmd.push("--delay-for", command + "=" + String(delays[command]))
     return cmd
   }
@@ -146,9 +149,10 @@ TestCase {
 
   function test_no_activity_or_recent_while_busy(done) {
     var log = newLog()
-    makeService({ helperCommand: fake(log, "idle.json") })
+    makeService({ helperCommand: fake(log, "idle.json", null, null, { "drive-mount": 0.8 }) })
     waitFor(loaded, done, function () {
-      service.busy = true
+      Assert.equal(service.mountDrive(), true)
+      Assert.equal(service.busy, true)
       service.panelOpen = true
       service.activityVisible = true
       delay(400, done, function () {
@@ -156,8 +160,9 @@ TestCase {
           Assert.equal(runsOf(runs, "activity").length, 0, "no activity during an action")
           Assert.equal(runsOf(runs, "recent").length, 0, "no recent during an action")
           // The action settles: recent runs right away, activity resumes.
-          service.busy = false
-          waitFor(function () { return service.recentFiles.length === 3 && service.activeFiles.length === 2 }, done)
+          waitFor(function () { return !service.busy }, done, function () {
+            waitFor(function () { return service.recentFiles.length === 3 && service.activeFiles.length === 2 }, done)
+          })
         })
       })
     })
@@ -254,8 +259,7 @@ TestCase {
         var rows = service.recentFiles
         service.helperCommand = fake(log, "idle.json", "activity-6.json", "recent-truncated.json")
         // An action runs and settles: recent is fetched again despite the throttle.
-        service.busy = true
-        service.busy = false
+        Assert.equal(service.mountDrive(), true)
         waitFor(function () { return service.recentTruncated }, done, function () {
           Assert.ok(service.recentFiles === rows, "same rows keep the list")
           readLog(log, done, function (runs) {
@@ -503,22 +507,23 @@ TestCase {
 
   function test_pending_recent_cleared_when_hidden(done) {
     var log = newLog()
-    makeService({ helperCommand: fake(log, "idle.json", "activity-6.json", "recent.json", { recent: 0.6 }) })
+    makeService({ helperCommand: fake(log, "idle.json", "activity-6.json", "recent.json", { recent: 1.2 }) })
     waitFor(loaded, done, function () {
       service.panelOpen = true
       service.activityVisible = true
       delay(150, done, function () {
         // An action settles while recent is running: a rerun is queued...
-        service.busy = true
-        service.busy = false
-        Assert.equal(service._recentPending, true)
-        // ...and dropped when the tab is hidden.
-        service.activityVisible = false
-        Assert.equal(service._recentPending, false)
-        delay(800, done, function () {
-          readLog(log, done, function (runs) {
-            Assert.equal(runsOf(runs, "recent").length, 1, "no rerun after hiding")
-            done()
+        Assert.equal(service.mountDrive(), true)
+        waitFor(function () { return !service.busy }, done, function () {
+          Assert.equal(service._recentPending, true)
+          // ...and dropped when the tab is hidden.
+          service.activityVisible = false
+          Assert.equal(service._recentPending, false)
+          delay(1400, done, function () {
+            readLog(log, done, function (runs) {
+              Assert.equal(runsOf(runs, "recent").length, 1, "no rerun after hiding")
+              done()
+            })
           })
         })
       })

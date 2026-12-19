@@ -1,0 +1,13 @@
+{
+  "schema": 3,
+  "ok": false,
+  "result": "indeterminate",
+  "error": {
+    "code": "plugin.indeterminate",
+    "messageKey": "error.plugin.indeterminate",
+    "message": "Tresorit didn't confirm the change in time",
+    "detail": "tresorit-cli did not finish within 30 s and was stopped"
+  },
+  "confirmation": null,
+  "data": {}
+}

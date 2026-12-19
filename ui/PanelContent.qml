@@ -14,7 +14,8 @@ import "Cursor.js" as Cursor
 //   tabs           Tresors | Activity    signed in and running
 //   separator
 //   body slot      ui/TresorList.qml or ui/ActivityList.qml, in a Flickable
-//   footer slot    ui/AccountSection.qml signed in and running
+//   footer slot    ui/AccountSection.qml installed and an account known,
+//                                        paused included (showFooter)
 //
 // It owns the keyboard cursor (ui/Cursor.js), the selected tab, the expanded
 // tresor row and the confirmation dialog. Panel.qml (T47) puts it inside a
@@ -109,6 +110,11 @@ Item {
   // follow at the next snapshot, and the view must agree with the hero.
   readonly property bool showTabs: ["restricted", "error", "syncing", "idle"].indexOf(displayPhase) >= 0
   readonly property bool showSetup: ["notInstalled", "unavailable", "stopped", "signedOut"].indexOf(displayPhase) >= 0
+  // The account footer: whenever Tresorit is installed and an account is
+  // known, also while paused, so the user can still sign out or open the
+  // app. AccountSection hides what can't work in the phase.
+  readonly property bool showFooter: ["loading", "notInstalled", "signedOut"].indexOf(displayPhase) < 0
+    && !!service && service.installed !== false && String(service.account || "") !== ""
 
   property string currentTab: initialTab === "activity" ? "activity" : "tresors"
   onInitialTabChanged: currentTab = initialTab === "activity" ? "activity" : "tresors"
@@ -155,7 +161,7 @@ Item {
       { id: "tabs", items: showTabs ? [{ id: "tabs", parts: ["tresors", "activity"], current: currentTab }] : [] },
       { id: "rows", items: showTabs && currentTab === "tresors" ? _items(bodySlot) : [] },
       { id: "files", items: showTabs && currentTab === "activity" ? _items(bodySlot) : [] },
-      { id: "footer", items: showTabs ? _items(footerSlot) : [] }
+      { id: "footer", items: showFooter ? _items(footerSlot) : [] }
     ]
   })
 
@@ -556,8 +562,8 @@ Item {
 
   Loader {
     id: footerSlot
-    visible: root.showTabs
-    active: root.showTabs
+    visible: root.showFooter
+    active: root.showFooter
     anchors.bottom: parent.bottom
     width: parent.width
     source: "AccountSection.qml"

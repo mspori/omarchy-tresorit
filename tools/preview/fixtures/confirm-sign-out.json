@@ -105,7 +105,8 @@
   "ui": {
     "cursor": {
       "section": "footer",
-      "id": "account"
+      "id": "account",
+      "part": "signOut"
     }
   }
 }

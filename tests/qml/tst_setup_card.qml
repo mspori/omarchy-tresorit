@@ -133,6 +133,18 @@ TestCase {
     Assert.deepEqual(names(c), ["startDaemon()"])
   }
 
+  function test_pending_action_ignores_presses() {
+    // After the action ends, the next status check may not show the change
+    // yet; pendingAction still says what is on its way.
+    var c = make({ phase: "stopped", running: false, pendingAction: "starting" })
+    toSetup(c)
+    enter(c)
+    Assert.deepEqual(names(c), [], "still starting")
+    c.service.pendingAction = ""
+    enter(c)
+    Assert.deepEqual(names(c), ["startDaemon()"])
+  }
+
   function test_buttons_follow_phase() {
     var c = make({ phase: "stopped", running: false })
     c.service.phase = "signedOut"

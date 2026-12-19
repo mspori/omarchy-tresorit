@@ -80,7 +80,7 @@ Item {
   // Starting, signing in or another action is under way: a second press
   // would only queue the same thing again. Trying again and the download
   // page stay available.
-  readonly property bool waiting: !!service && !!service.busy && (phase === "stopped" || phase === "signedOut")
+  readonly property bool waiting: !!service && (!!service.busy || String(service.pendingAction || "") !== "") && (phase === "stopped" || phase === "signedOut")
 
   readonly property var cursorItems: buttons.length > 0
     ? [{ id: "setup", parts: buttons.map(function(b) { return b.part }) }]

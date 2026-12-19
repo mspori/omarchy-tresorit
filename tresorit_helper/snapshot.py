@@ -18,7 +18,7 @@ sets `ok:false`, and a synced tresor whose folder isn't safely on disk can't
 be stopped or moved: the plugin never stops a sync whose folder it can't
 remember.
 
-`activity` and `recent` (T19) live in this module too, once they land.
+`activity` and `recent` (T19) live in `activity.py` and reuse `match_transfers`.
 """
 
 from __future__ import annotations

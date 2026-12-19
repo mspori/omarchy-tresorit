@@ -7,7 +7,7 @@ import Quickshell.Io
 //
 // Every state property below is read-only for the UI by convention: only
 // this file writes them. Actions, optimistic overrides, confirmations,
-// activity polling, launchers and notifications are added by T31–T35.
+// activity polling and notifications are added by T31–T35.
 Item {
   id: root
 
@@ -24,6 +24,16 @@ Item {
   // startupRampTicks ticks (2 s × 15 = 30 s, as the Dropbox panel does).
   property int startupRampIntervalMs: 2000
   property int startupRampTicks: 15
+
+  // Sign-in fast poll: after signIn() opens the terminal, poll every
+  // signInPollIntervalMs until `authenticated` is true, for at most
+  // signInPollTicks ticks (2 s × 60 = 2 minutes).
+  property int signInPollIntervalMs: 2000
+  property int signInPollTicks: 60
+
+  // Starts another app from an argument list (never a shell string). Tests
+  // replace it with a function that records the argv instead.
+  property var launcher: function (argv) { Quickshell.execDetached(argv) }
 
   // ---- settings (contracts §7), clamped ----------------------------------
   readonly property int refreshIntervalSec: intSetting("refreshIntervalSec", 30, 10, 3600)
@@ -58,6 +68,7 @@ Item {
   property var pendingConfirmation: null
 
   readonly property bool startupRampActive: startupRamp.running
+  readonly property bool signInPollActive: signInPoll.running
 
   // ---- internals ---------------------------------------------------------
   property bool _refreshPending: false
@@ -324,8 +335,90 @@ Item {
     progress = 1 - left / _progressMax
   }
 
+  // ---- launchers (contracts §14) -----------------------------------------
+  // Everything that hands off to another app. Each method returns true when
+  // it launched something. Only absolute paths are launched, which also rules
+  // out option injection into xdg-open / folio; anything else is ignored.
+  function _launch(argv) {
+    if (typeof launcher === "function") launcher(argv)
+  }
+
+  // Absolute, and not the filesystem root itself ("/", "//", ...).
+  function _isAbsolutePath(path) {
+    return typeof path === "string" && path.charAt(0) === "/" && /[^\/]/.test(path)
+  }
+
+  function _findTresor(tresorId) {
+    var rows = tresors || []
+    for (var i = 0; i < rows.length; i++)
+      if (rows[i] && rows[i].id === tresorId) return rows[i]
+    return null
+  }
+
+  // The tresor's local folder: the synced path, else a usable linked path.
+  function _tresorPath(tresorId) {
+    var row = _findTresor(tresorId)
+    if (!row) return ""
+    if (row.synced === true && _isAbsolutePath(row.syncPath)) return row.syncPath
+    if (row.linkedPathUsable === true && _isAbsolutePath(row.linkedPath)) return row.linkedPath
+    return ""
+  }
+
+  // An active-file row (it has `canOpen`) opens its localPath only when
+  // canOpen is true; a recent-file row opens its path.
+  function _filePath(row) {
+    if (!row || typeof row !== "object") return ""
+    if (row.canOpen !== undefined) return row.canOpen === true && _isAbsolutePath(row.localPath) ? row.localPath : ""
+    return _isAbsolutePath(row.path) ? row.path : ""
+  }
+
+  function _openPath(path) {
+    if (!_isAbsolutePath(path)) return false
+    _launch(["uwsm-app", "--", "xdg-open", path])
+    return true
+  }
+
+  function _showInFiles(path) {
+    if (!_isAbsolutePath(path)) return false
+    _launch(["uwsm-app", "--", "folio", path])
+    return true
+  }
+
+  function openTresor(tresorId) { return _openPath(_tresorPath(tresorId)) }
+  function showTresorInFiles(tresorId) { return _showInFiles(_tresorPath(tresorId)) }
+  function openFile(row) { return _openPath(_filePath(row)) }
+  // folio selects the file in its folder, as in the Dropbox panel.
+  function showFileInFiles(row) { return _showInFiles(_filePath(row)) }
+
+  function openDrive() {
+    var d = drive || {}
+    return d.mounted === true ? _openPath(d.path) : false
+  }
+
+  function openApp() {
+    if (!_isAbsolutePath(appPath)) return false
+    _launch(["uwsm-app", "--", appPath])
+    return true
+  }
+
+  // Opens the terminal sign-in (the helper starts the daemon first if
+  // needed), then polls faster so the panel updates soon after it finishes.
+  // While that fast poll runs, further calls are ignored, so a double click
+  // doesn't open a second login terminal.
+  function signIn(method) {
+    if (method !== "email" && method !== "sso") return false
+    if (signInPoll.running) return false
+    _launch(["uwsm-app", "--", "xdg-terminal-exec", "--app-id=org.omarchy.terminal",
+            "--title=Tresorit Login", "--hold", "--"]
+           .concat(helperCommand || [], ["login", "--method", method]))
+    signInPoll.ticks = 0
+    signInPoll.restart()
+    return true
+  }
+
   // ---- triggers ----------------------------------------------------------
   onPanelOpenChanged: if (panelOpen) refresh()
+  onAuthenticatedChanged: if (authenticated) signInPoll.stop()
 
   Timer {
     id: pollTimer
@@ -346,6 +439,23 @@ Item {
       ticks += 1
       if (root.running || ticks >= root.startupRampTicks) startupRamp.running = false
       else root.refresh()
+    }
+  }
+
+  Timer {
+    id: signInPoll
+    property int ticks: 0
+    interval: root.signInPollIntervalMs
+    repeat: true
+    running: false
+    onTriggered: {
+      ticks += 1
+      if (root.authenticated) {
+        signInPoll.stop()
+        return
+      }
+      root.refresh()
+      if (ticks >= root.signInPollTicks) signInPoll.stop()
     }
   }
 

@@ -1,0 +1,21 @@
+{
+  "schema": 3,
+  "ok": true,
+  "totals": {
+    "filesLeft": 1,
+    "errors": 0
+  },
+  "activeFiles": [
+    {
+      "key": "000000000000000000000000000000000000000000000000000000000000012c",
+      "tresorId": "Archive",
+      "tresorName": "Archive",
+      "fileName": "scan-0.png",
+      "status": "uploading",
+      "progress": 0.5,
+      "localPath": "/home/u/Tresorit/Archive/scan-0.png",
+      "canOpen": true
+    }
+  ],
+  "error": null
+}

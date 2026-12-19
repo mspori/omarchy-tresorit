@@ -1,0 +1,15 @@
+{
+  "schema": 3,
+  "ok": false,
+  "totals": {
+    "filesLeft": 0,
+    "errors": 0
+  },
+  "activeFiles": [],
+  "error": {
+    "code": "plugin.timeout",
+    "messageKey": "error.plugin.timeout",
+    "message": "Tresorit didn't answer in time",
+    "detail": ""
+  }
+}

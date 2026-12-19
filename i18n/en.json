@@ -150,5 +150,28 @@
   "confirm.genericTitle": "Continue?",
   "confirm.genericMessage": "Tresorit needs your confirmation to go on.",
   "confirm.genericConfirm": "Continue",
-  "time.unknown": "Unknown time"
+  "time.unknown": "Unknown time",
+  "action.daemonStarted": "Tresorit is running",
+  "action.daemonStopped": "Syncing paused",
+  "action.syncStarted": "Syncing started",
+  "action.syncStopped": "Syncing stopped. Your files stay on this device",
+  "action.syncMoved": "Sync folder changed",
+  "action.folderForgotten": "Folder forgotten",
+  "action.driveMounted": "Tresorit Drive mounted",
+  "action.driveUnmounted": "Tresorit Drive unmounted",
+  "action.signedOut": "Signed out",
+  "action.deviceUnlinked": "Device unlinked. Your files stay on this device",
+  "action.waitForChange": "Wait for the current change to finish",
+  "action.notReady": "Tresorit is still loading. Try again in a moment",
+  "action.signInFirst": "Sign in to Tresorit first",
+  "action.confirmationExpired": "That change is no longer possible. Try again",
+  "notify.syncErrors": {
+    "one": "Tresorit can't sync %1 file",
+    "other": "Tresorit can't sync %1 files"
+  },
+  "notify.syncErrorsBody": "Open the Tresorit panel to see what went wrong.",
+  "notify.restricted": "Your Tresorit account is restricted",
+  "notify.restrictedBody": "Tresorit says: %1",
+  "notify.signedOut": "You were signed out of Tresorit",
+  "notify.signedOutBody": "Sign in again to keep your files in sync."
 }

@@ -1,0 +1,27 @@
+{
+  "schema": 3,
+  "ok": true,
+  "snapshotValid": true,
+  "installed": false,
+  "running": false,
+  "authenticated": false,
+  "phase": "notInstalled",
+  "account": "",
+  "accountKey": "",
+  "restrictionState": "",
+  "appPath": "",
+  "syncRoot": "/home/u/Tresorit",
+  "drive": {
+    "mounted": false,
+    "path": ""
+  },
+  "tresors": [],
+  "totals": {
+    "filesLeft": 0,
+    "errors": 0,
+    "syncedCount": 0,
+    "tresorCount": 0
+  },
+  "activeFiles": [],
+  "error": null
+}

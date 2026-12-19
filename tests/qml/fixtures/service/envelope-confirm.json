@@ -1,0 +1,14 @@
+{
+  "schema": 3,
+  "ok": false,
+  "result": "needs-confirmation",
+  "error": null,
+  "confirmation": {
+    "kind": "move-folder",
+    "tresorId": "Documents",
+    "tresorName": "Documents",
+    "path": "/home/u/Docs",
+    "entryCount": 3
+  },
+  "data": {}
+}

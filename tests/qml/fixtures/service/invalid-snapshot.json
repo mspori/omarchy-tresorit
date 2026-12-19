@@ -1,0 +1,11 @@
+{
+  "schema": 3,
+  "ok": false,
+  "snapshotValid": false,
+  "error": {
+    "code": "plugin.timeout",
+    "messageKey": "error.plugin.timeout",
+    "message": "Tresorit didn't answer in time",
+    "detail": ""
+  }
+}

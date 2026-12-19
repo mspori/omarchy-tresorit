@@ -1,0 +1,13 @@
+{
+  "schema": 3,
+  "ok": false,
+  "result": "failed",
+  "error": {
+    "code": "CLIInvalidTresorId",
+    "messageKey": "error.cli.invalidTresorId",
+    "message": "The tresor doesn't exist",
+    "detail": "The specified Tresor doesn't exist"
+  },
+  "confirmation": null,
+  "data": {}
+}

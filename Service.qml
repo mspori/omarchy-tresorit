@@ -107,6 +107,8 @@ Item {
   property var lastError: null
   property var notice: null
   property var pendingConfirmation: null
+  // The action behind pendingConfirmation (with its opt and accountKey).
+  property var _confirmAction: null
 
   readonly property bool startupRampActive: startupRamp.running
   readonly property bool signInPollActive: signInPoll.running
@@ -159,7 +161,10 @@ Item {
   property var _tresorOpt: ({})
 
   // The running action and at most one waiting action:
-  //   {id, key, command, argv, confirmedArgv, args, opt}
+  //   {id, key, command, argv, options, tail, confirmedArgv, args, opt,
+  //    accountKey, confirmed}
+  // `options` is argv up to the `-- <id>` `tail`, so a confirmed rerun can
+  // put its flags before the `--` (contracts §2, §3).
   property var _currentAction: null
   property var _queuedAction: null
   property bool _actionActive: false
@@ -362,6 +367,9 @@ Item {
     if (statusProcess.running || refreshing || _actionActive) return
     if (_queuedAction !== null && !_actionKilling) {
       const next = _queuedAction
+      // Active before the queue empties, so `busy` stays true across the
+      // hand-over: a dip would fire onBusyChanged (an extra recent run).
+      _actionActive = true
       _queuedAction = null
       _launchAction(next)
       return
@@ -412,6 +420,7 @@ Item {
     if (Array.isArray(snapshot.activeFiles) && !activityActive) _applyActiveFiles(snapshot.activeFiles)
     _updateProgress()
     _reconcileOptimistic()
+    _expirePendingConfirmation()
     hasSnapshot = true
 
     if (snapshot.error && typeof snapshot.error === "object")
@@ -732,6 +741,8 @@ Item {
   // the same action for the same target already runs or waits, or another
   // action already waits.
   function _request(spec) {
+    // At most one pending confirmation: a new action cancels it first.
+    if (pendingConfirmation !== null) cancelPending()
     if (!hasSnapshot) {
       showNotice("action.notReady", "Tresorit is still loading. Try again in a moment")
       return false
@@ -764,9 +775,13 @@ Item {
       key: key,
       command: spec.command,
       argv: options.concat(tail),
-      confirmedArgv: options.concat(["--confirmed"], tail),
+      options: options,
+      tail: tail,
+      confirmedArgv: _confirmedArgv(options, tail, ""),
       args: spec.args || {},
-      opt: spec.opt || {}
+      opt: spec.opt || {},
+      accountKey: accountKey,
+      confirmed: false
     }
     // A new request clears the previous action's error; a queued action
     // starting later doesn't, so an error set meanwhile stays visible.
@@ -875,9 +890,17 @@ Item {
       _indeterminate = { action: action, error: lastError }
       _startSettle()
     } else {
-      // needs-confirmation: nothing happened yet. T32 shows the dialog and
-      // runs `confirmedArgv` (argv with --confirmed before the `--`).
+      // needs-confirmation: nothing happened yet. The UI shows the dialog;
+      // confirmPending() runs `confirmedArgv` (argv with --confirmed, and
+      // --confirmed-path when the confirmation names a folder, before the
+      // `--`) and re-applies the optimistic state.
       _updateOptimistic("owner", action.id)
+      if (action.confirmed) {
+        // Asked again despite --confirmed: never loop on dialogs.
+        _actionFailed(action, unknownError("confirmation requested again"))
+        return
+      }
+      if (pendingConfirmation !== null) cancelPending()
       const confirmation = envelope.confirmation && typeof envelope.confirmation === "object"
         ? envelope.confirmation : {}
       const pending = {}
@@ -885,9 +908,89 @@ Item {
       pending.action = action.command
       pending.args = action.args
       pending.argv = action.argv.slice()
-      pending.confirmedArgv = action.confirmedArgv.slice()
+      // The folder the user is shown is the one the rerun pins (contracts
+      // §3): the helper refuses with plugin.folderChanged if it differs.
+      const confirmedArgv = _confirmedArgv(action.options, action.tail, str(confirmation.path))
+      pending.confirmedArgv = confirmedArgv.slice()
+      if (str(pending.tresorId) === "" && action.args && action.args.tresorId !== undefined)
+        pending.tresorId = str(action.args.tresorId)
+      if (str(pending.tresorName) === "" && str(pending.tresorId) !== "") {
+        const row = _findSnapshotTresor(str(pending.tresorId))
+        pending.tresorName = row ? str(row.name) : ""
+      }
+      const stored = {}
+      for (const k in action) stored[k] = action[k]
+      stored.confirmedArgv = confirmedArgv
+      _confirmAction = stored
       pendingConfirmation = pending
     }
+  }
+
+  // ---- confirmations (contracts §3, §10) ---------------------------------
+  // The rerun of a confirmed action: its options, `--confirmed`, then
+  // `--confirmed-path P` when `path` isn't empty, then the `-- <id>` tail.
+  function _confirmedArgv(options, tail, path) {
+    const flags = ["--confirmed"]
+    if (path !== "") flags.push("--confirmed-path", path)
+    return (options || []).concat(flags, tail || [])
+  }
+
+  // Re-runs the pending action with --confirmed and re-applies its
+  // optimistic state. Returns false (keeping the confirmation) when another
+  // action already waits.
+  function confirmPending() {
+    const original = _confirmAction
+    if (pendingConfirmation === null || original === null) return false
+    if (_expirePendingConfirmation()) return false
+    const busyNow = statusProcess.running || refreshing || _actionActive || _actionKilling
+    if ((_currentAction && _currentAction.key === original.key)
+        || (_queuedAction && _queuedAction.key === original.key)
+        || (busyNow && _queuedAction !== null)) {
+      showNotice("action.waitForChange", "Wait for the current change to finish")
+      return false
+    }
+    _actionSeq += 1
+    const action = {
+      id: _actionSeq,
+      key: original.key,
+      command: original.command,
+      argv: original.confirmedArgv.slice(),
+      options: original.options,
+      tail: original.tail,
+      confirmedArgv: original.confirmedArgv.slice(),
+      args: original.args,
+      opt: original.opt,
+      accountKey: original.accountKey,
+      confirmed: true
+    }
+    pendingConfirmation = null
+    _confirmAction = null
+    if (!_lastErrorFromStatus) clearError()
+    _indeterminate = null
+    _setOptimistic(action)
+    if (busyNow) _queuedAction = action
+    else _launchAction(action)
+    return true
+  }
+
+  // Drops the pending confirmation and any optimistic state of its action.
+  function cancelPending() {
+    if (_confirmAction) _updateOptimistic("owner", _confirmAction.id)
+    _confirmAction = null
+    pendingConfirmation = null
+  }
+
+  // Cancels the pending confirmation, with a notice, when the account
+  // changed or its tresor left the snapshot. Returns true if it did.
+  function _expirePendingConfirmation() {
+    if (pendingConfirmation === null || _confirmAction === null) return false
+    const id = str(pendingConfirmation.tresorId)
+    const gone = _confirmAction.accountKey !== accountKey
+      || (id !== "" && _findSnapshotTresor(id) === null)
+    if (!gone) return false
+    cancelPending()
+    showNotice("action.confirmationExpired", "That change is no longer possible. Try again")
+    return true
   }
 
   function _startSettle() {

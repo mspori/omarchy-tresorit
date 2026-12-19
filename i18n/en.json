@@ -39,6 +39,7 @@
   "action.waitForChange": "Wait for the current change to finish",
   "action.notReady": "Tresorit is still loading. Try again in a moment",
   "action.signInFirst": "Sign in to Tresorit first",
+  "action.confirmationExpired": "That change is no longer possible. Try again",
 
   "time.justNow": "Just now",
   "time.minutesAgo": { "one": "%1 minute ago", "other": "%1 minutes ago" },

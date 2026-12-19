@@ -584,7 +584,7 @@ TestCase {
           args: { tresorId: "Documents", path: "/home/u/Docs" },
           argv: ["sync-move", "--account-key", key, "--path", "/home/u/Docs", "--", "Documents"],
           confirmedArgv: ["sync-move", "--account-key", key, "--path", "/home/u/Docs", "--confirmed",
-                          "--", "Documents"]
+                          "--confirmed-path", "/home/u/Docs", "--", "Documents"]
         })
         Assert.equal(service.lastError, null, "no error")
         Assert.equal(service.notice, null, "no notice")

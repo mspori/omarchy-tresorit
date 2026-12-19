@@ -273,6 +273,40 @@ TestCase {
     })
   }
 
+  // Regression: an action queued behind a running status poll must hand over
+  // to the action without `busy` dipping to false, or onBusyChanged starts an
+  // extra forced recent run (the 1-in-3 flake of the test above).
+  function test_recent_once_after_queued_action(done) {
+    var log = newLog()
+    makeService({ helperCommand: fake(log, "idle.json"), settings: { recentFilesLimit: 40 },
+                  activityIntervalMs: 60000, settleFirstMs: 60000 })
+    waitFor(loaded, done, function () {
+      service.panelOpen = true
+      service.activityVisible = true
+      waitFor(function () { return service.recentFiles.length === 3 && !service.refreshing }, done, function () {
+        service.helperCommand = fake(log, "idle.json", "activity-6.json", "recent-truncated.json",
+                                     { status: 0.3 })
+        service.refresh()
+        Assert.ok(service.refreshing, "a status run is going")
+        Assert.equal(service.mountDrive(), true)
+        Assert.equal(service.busy, true, "queued behind the status run")
+        var dips = 0
+        var watch = function () { if (!service.busy) dips++ }
+        service.busyChanged.connect(watch)
+        waitFor(function () { return service.recentTruncated && !service.busy }, done, function () {
+          service.busyChanged.disconnect(watch)
+          Assert.equal(dips, 1, "busy went false once, when the action ended")
+          delay(200, done, function () {
+            readLog(log, done, function (runs) {
+              Assert.equal(runsOf(runs, "recent").length, 2, "one recent after the action")
+              done()
+            })
+          })
+        })
+      })
+    })
+  }
+
   function test_error_debounce() {
     makeService({ helperCommand: fake(newLog(), "idle.json") })
     Assert.ok(service.applyActivity(JSON.stringify({ schema: 3, ok: true, totals: { filesLeft: 1, errors: 0 },

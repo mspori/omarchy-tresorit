@@ -143,6 +143,11 @@ PLUGIN_ERRORS: dict[str, tuple[str, str]] = dict([
     ),
     # Tresors.
     _plugin("tresorNotFound", "This tresor no longer exists."),
+    _plugin(
+        "tresorNameDash",
+        "This tresor's name starts with a dash, which Tresorit's command line can't handle. "
+        "Rename it in the Tresorit app.",
+    ),
     _plugin("alreadySynced", "This tresor is already syncing."),
     _plugin("notSynced", "This tresor isn't syncing. Sync it first, then try again."),
     # Plugin state file.
@@ -197,6 +202,7 @@ PLUGIN_ERRORS: dict[str, tuple[str, str]] = dict([
         "driveOverlapsTresor",
         "Tresorit Drive can't be inside your Tresorit folders or contain them. Choose a different folder.",
     ),
+    _plugin("folderChanged", "The folder changed since you confirmed. Try again."),
     _plugin(
         "syncRootInvalid",
         "Your Tresorit folder can't be used. Choose a different one in the plugin settings.",

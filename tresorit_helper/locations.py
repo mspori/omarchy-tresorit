@@ -29,6 +29,7 @@ __all__ = [
     "default_paths",
     "folder_name",
     "prepare_default_folder",
+    "remove_created",
     "uses_default",
 ]
 
@@ -383,8 +384,13 @@ def prepare_default_folder(
     synced_paths: Mapping[str, PathInput] | None = None,
     remembered_paths: Mapping[str, PathInput] | None = None,
     target_id: str | None = None,
+    created: list[Path] | None = None,
 ) -> Path:
     """Create a tresor's default folder and return its resolved path.
+
+    When `created` is given, the folders this call created (outermost first)
+    are appended to it, so a caller can remove them again on a later failure
+    (`remove_created`).
 
     `path` must be a direct child of `sync_root` (as `default_paths` returns).
     Order of work:
@@ -426,11 +432,21 @@ def prepare_default_folder(
     if folder.parent != root:
         raise PathPolicyError("plugin.pathInvalid", detail)
 
-    created = _make_dirs(folder, detail)
+    made = _make_dirs(folder, detail)
     try:
         if check_root(True) != root or check_folder(True) != folder:
             raise PathPolicyError("plugin.pathInvalid", detail)
     except PathPolicyError:
-        _remove(created)
+        _remove(made)
         raise
+    if created is not None:
+        created.extend(made)
     return folder
+
+
+def remove_created(created: list[Path]) -> None:
+    """Remove folders `prepare_default_folder` created, innermost first, if still empty.
+
+    Never follows symlinks (see `_remove`); a folder that isn't empty stays.
+    """
+    _remove(created)

@@ -59,6 +59,7 @@
   "error.plugin.daemonUnreachable": "Tresorit isn't responding. Open the Tresorit app, or try again in a moment.",
   "error.plugin.driveFolderNotEmpty": "Tresorit Drive needs an empty folder. Choose an empty folder or a new one.",
   "error.plugin.driveOverlapsTresor": "Tresorit Drive can't be inside your Tresorit folders or contain them. Choose a different folder.",
+  "error.plugin.folderChanged": "The folder changed since you confirmed. Try again.",
   "error.plugin.indeterminate": "Tresorit didn't answer in time. Check whether the change went through before you try again.",
   "error.plugin.notInstalled": "Tresorit isn't installed. Install Tresorit and try again.",
   "error.plugin.notSynced": "This tresor isn't syncing. Sync it first, then try again.",
@@ -81,6 +82,7 @@
   "error.plugin.stateWriteFailed": "This plugin couldn't save its data. Check that your disk isn't full, then try again.",
   "error.plugin.syncRootInvalid": "Your Tresorit folder can't be used. Choose a different one in the plugin settings.",
   "error.plugin.timeout": "Tresorit didn't answer in time. Try again.",
+  "error.plugin.tresorNameDash": "This tresor's name starts with a dash, which Tresorit's command line can't handle. Rename it in the Tresorit app.",
   "error.plugin.tresorNotFound": "This tresor no longer exists.",
   "error.plugin.unknown": "Something went wrong. Try again.",
   "error.plugin.usage": "The plugin sent Tresorit a command it didn't understand. Update the plugin and try again."

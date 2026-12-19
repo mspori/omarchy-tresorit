@@ -150,6 +150,7 @@ PLUGIN_ERRORS: dict[str, tuple[str, str]] = dict([
     ),
     _plugin("alreadySynced", "This tresor is already syncing."),
     _plugin("notSynced", "This tresor isn't syncing. Sync it first, then try again."),
+    _plugin("notRemembered", "This tresor has no saved folder to forget."),
     # Plugin state file.
     _plugin("stateUnavailable", "This plugin couldn't read its saved data. Try again."),
     _plugin(
@@ -188,6 +189,10 @@ PLUGIN_ERRORS: dict[str, tuple[str, str]] = dict([
     _plugin(
         "pathOverlapsSyncRoot",
         "This folder contains your Tresorit folder. Choose a different folder.",
+    ),
+    _plugin(
+        "pathOverlapsCurrent",
+        "This folder is inside, or contains, the folder this tresor syncs to now. Choose a different folder.",
     ),
     _plugin(
         "pathSameAsCurrent",

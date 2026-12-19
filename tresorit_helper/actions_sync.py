@@ -1,7 +1,11 @@
-"""`sync-enable` and `sync-disable`: start and stop syncing one tresor (contracts §2, §3, §9).
+"""Per-tresor sync commands (contracts §2, §3, §9).
 
     sync-enable --account-key K [--path P] [--confirmed --confirmed-path P] -- <id>
     sync-disable -- <id>
+    sync-move --account-key K (--path P | --default) [--confirmed --confirmed-path P] -- <id>
+    forget --account-key K [--confirmed --confirmed-path P] -- <id>
+
+`sync-move` and `forget` are documented at their functions below.
 
 One click syncs a tresor: without `--path`, `sync-enable` uses the tresor's
 remembered folder when it is still usable, else its default folder
@@ -47,15 +51,32 @@ from typing import TYPE_CHECKING, Any
 from . import cli, locations, protocol, state
 from .errors import PluginError, from_cli_error
 from .parse import ParseError, ParseWarning, StatusInfo, TresorRow, parse_status, parse_tresors
-from .paths import PathPolicyError, folder_entry_count, validate_sync_folder, validate_sync_root
+from .paths import (
+    PathPolicyError,
+    folder_entry_count,
+    paths_overlap,
+    validate_sync_folder,
+    validate_sync_root,
+)
 
 if TYPE_CHECKING:
     from .main import Context
 
-__all__ = ["SyncContext", "find_tresor", "refuse_dash", "sync_context", "sync_disable", "sync_enable"]
+__all__ = [
+    "SyncContext",
+    "find_tresor",
+    "forget",
+    "refuse_dash",
+    "sync_context",
+    "sync_disable",
+    "sync_enable",
+    "sync_move",
+]
 
 DAEMON_UNREACHABLE = "unreachable"
 MERGE_FOLDER = "merge-folder"
+MOVE_FOLDER = "move-folder"
+FORGET_FOLDER = "forget-folder"
 # Separates a duplicate id from its row index in the path maps handed to the
 # path policy. NUL can't be part of an id (cli.build_argv refuses it).
 _DUPLICATE_SEPARATOR = "\0"
@@ -397,6 +418,193 @@ def sync_disable(args: argparse.Namespace, ctx: Context) -> protocol.Envelope:
     return protocol.done({"tresorId": tresor.id, "path": tresor.sync_path})
 
 
+# --- sync-move -----------------------------------------------------------------
+
+
+def _start(ctx: Context, tresor_id: str, folder: str) -> cli.CliResult:
+    return cli.run(
+        ctx.cli_path or "", ["sync", "--start", tresor_id, "--path", folder], mutating=True, env=ctx.env
+    )
+
+
+def _indeterminate(result: cli.CliResult, what: str) -> protocol.Envelope:
+    detail = result.error.description if result.error is not None else ""
+    return protocol.indeterminate(PluginError("plugin.indeterminate", f"{what}: {detail}" if detail else what))
+
+
+def _cli_code(result: cli.CliResult) -> str:
+    return result.error.code if result.error is not None else f"exit {result.exit_code}"
+
+
+def _move_target(sync: SyncContext, args: argparse.Namespace, sync_root: Path) -> _Target:
+    """The validated new folder; the default one is not created here."""
+    try:
+        if args.default:
+            return _default_target(sync, sync_root)
+        folder = validate_sync_folder(
+            args.path, target_id=sync.tresor.id, must_exist=True, sync_root=sync_root, **_policy(sync)
+        )
+        return _Target(folder, used_default=False)
+    except PathPolicyError:
+        raise
+    except ValueError as error:  # an unusable HOME
+        raise PluginError("plugin.pathInvalid", str(error)) from error
+
+
+def _check_not_current(target: Path, current: str) -> None:
+    """Refuse the current folder, and folders inside it or containing it.
+
+    Inside the current folder would nest the new sync in the old copy; a
+    folder containing it would upload the old copy into the tresor.
+    """
+    if _same_folder(target, current):
+        raise PluginError("plugin.pathSameAsCurrent")
+    try:
+        old = Path(os.path.realpath(current))
+    except (OSError, ValueError) as error:
+        raise PluginError("plugin.pathInvalid", str(error)) from error
+    if paths_overlap(target, old):
+        raise PluginError("plugin.pathOverlapsCurrent")
+
+
+def _rollback(ctx: Context, sync: SyncContext, old: str, cause: str) -> protocol.Envelope | None:
+    """Restart the sync at `old`; None when that worked, else the envelope to return."""
+    result = _start(ctx, sync.tresor.id, old)
+    if result.ok:
+        _log(f"move failed ({cause}); the previous folder syncs again")
+        return None
+    if result.indeterminate:
+        return _indeterminate(result, f"restarting the previous folder after {cause}")
+    return protocol.failed(
+        PluginError("plugin.rollbackFailed", f"{cause}; restarting the previous folder: {_cli_code(result)}")
+    )
+
+
+def sync_move(args: argparse.Namespace, ctx: Context) -> protocol.Envelope:
+    """Move a synced tresor to another folder: stop, remember new, start there.
+
+    Order of work, so a refusal changes nothing:
+    0. a `-` id is refused; fresh context (as `sync-enable`);
+    1. the tresor syncs and its folder is the remembered one (v1's rule,
+       `plugin.notSynced` / `plugin.stateUnavailable`);
+    2. the new folder (`--path`, existing; or `--default`, not yet created)
+       passes the policy and isn't, isn't inside and doesn't contain the
+       current one;
+    3. always `move-folder` confirmation; a rerun needs `--confirmed
+       --confirmed-path` naming the same folder (`plugin.folderChanged`);
+    4. create the default folder if missing;
+    5. `sync --stop`, remember the new folder, `sync --start` there.
+
+    Rollback (v1): a failed state write restarts the old folder; a failed
+    start restores the old remembered folder, then restarts the old folder
+    (`plugin.rollbackFailed` if either fails, and the restart is skipped
+    when the remembered folder couldn't be restored, so disable's rule
+    still holds). A timed-out start is `indeterminate` with the new folder
+    remembered and no competing restart. Files are never moved or deleted;
+    an empty default folder this run created is removed after a rollback.
+    """
+    refuse_dash(args.tresor_id)
+    sync = sync_context(ctx, args.tresor_id, args.account_key)
+    tresor = sync.tresor
+    if not tresor.synced:
+        return protocol.failed(PluginError("plugin.notSynced"))
+    old = sync.remembered.get(tresor.id, "")
+    if not old or old != tresor.sync_path:
+        return protocol.failed(PluginError(state.UNAVAILABLE, "remembered folder differs from the synced one"))
+
+    target = _move_target(sync, args, ctx.settings.sync_root)
+    _check_not_current(target.path, old)
+
+    if not args.confirmed:
+        count = _entry_count(target.path) if target.path.exists() else 0
+        return protocol.needs_confirmation(
+            MOVE_FOLDER,
+            tresor_id=tresor.id,
+            tresor_name=tresor.name,
+            path=str(target.path),
+            entry_count=count,
+        )
+    if not args.confirmed_path:
+        return protocol.failed(PluginError("plugin.folderChanged", "--confirmed without --confirmed-path"))
+    if not _same_folder(args.confirmed_path, target.path):
+        return protocol.failed(PluginError("plugin.folderChanged", "the folder to use is not the confirmed one"))
+
+    created: list[Path] = []
+    if target.used_default:
+        _create_default(sync, target, created)
+    new = str(target.path)
+
+    result = cli.run(ctx.cli_path or "", ["sync", "--stop", tresor.id], mutating=True, env=ctx.env)
+    if result.indeterminate:
+        locations.remove_created(created)
+        return _indeterminate(result, "sync --stop")
+    if not result.ok:
+        locations.remove_created(created)
+        return protocol.failed(_read_failure(result, "sync --stop"))
+
+    try:
+        _remember(sync.account, tresor.id, new)
+    except PluginError as error:
+        refusal = _rollback(ctx, sync, old, "saving the new folder failed")
+        locations.remove_created(created)
+        return refusal or protocol.failed(error)
+
+    result = _start(ctx, tresor.id, new)
+    if result.indeterminate:
+        return _indeterminate(result, "sync --start")
+    if result.ok:
+        return protocol.done({"tresorId": tresor.id, "path": new, "previousPath": old, "usedDefault": target.used_default})
+
+    cause = f"sync --start: {_cli_code(result)}"
+    try:
+        _remember(sync.account, tresor.id, old)
+    except PluginError as error:
+        return protocol.failed(PluginError("plugin.rollbackFailed", f"{cause}; restoring the saved folder: {error.detail}"))
+    refusal = _rollback(ctx, sync, old, cause)
+    locations.remove_created(created)
+    return refusal or protocol.failed(_read_failure(result, "sync --start"))
+
+
+# --- forget --------------------------------------------------------------------
+
+
+def _forget(account: str, tresor_id: str, confirmed_path: str) -> None:
+    """Drop the remembered folder if it is still the confirmed one."""
+    try:
+        with state.StateStore() as store:
+            current = store.sync_paths(account).get(tresor_id, "")
+            if not current:
+                raise PluginError("plugin.notRemembered")
+            if current != confirmed_path and not _same_folder(current, confirmed_path):
+                raise PluginError("plugin.folderChanged", "the remembered folder changed")
+            store.remove_sync_path(account, tresor_id)
+            store.save()
+    except PluginError:
+        raise
+    except (state.StateUnavailable, ValueError) as error:
+        raise PluginError(state.WRITE_FAILED, str(error)) from error
+
+
+def forget(args: argparse.Namespace, ctx: Context) -> protocol.Envelope:
+    """Forget the remembered folder of a tresor that doesn't sync. Never touches files."""
+    refuse_dash(args.tresor_id)
+    sync = sync_context(ctx, args.tresor_id, args.account_key)
+    tresor = sync.tresor
+    if tresor.synced:
+        return protocol.failed(PluginError("plugin.alreadySynced", "stop syncing before forgetting the folder"))
+    remembered = sync.remembered.get(tresor.id, "")
+    if not remembered:
+        return protocol.failed(PluginError("plugin.notRemembered"))
+    if not args.confirmed:
+        return protocol.needs_confirmation(
+            FORGET_FOLDER, tresor_id=tresor.id, tresor_name=tresor.name, path=remembered
+        )
+    if not args.confirmed_path:
+        return protocol.failed(PluginError("plugin.folderChanged", "--confirmed without --confirmed-path"))
+    _forget(sync.account, tresor.id, args.confirmed_path)
+    return protocol.done({"tresorId": tresor.id, "path": remembered})
+
+
 # --- commands ------------------------------------------------------------------
 
 
@@ -411,6 +619,21 @@ def _configure_disable(parser: argparse.ArgumentParser) -> None:
     del parser  # only the tresor id
 
 
+def _configure_move(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--account-key", required=True)
+    where = parser.add_mutually_exclusive_group(required=True)
+    where.add_argument("--path")
+    where.add_argument("--default", action="store_true")
+    parser.add_argument("--confirmed", action="store_true")
+    parser.add_argument("--confirmed-path", default="")
+
+
+def _configure_forget(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--account-key", required=True)
+    parser.add_argument("--confirmed", action="store_true")
+    parser.add_argument("--confirmed-path", default="")
+
+
 def _register() -> None:
     from .main import register
 
@@ -421,6 +644,14 @@ def _register() -> None:
     register(
         "sync-disable", _configure_disable, sync_disable, tresor_id=True,
         help="stop syncing a tresor; local files stay",
+    )
+    register(
+        "sync-move", _configure_move, sync_move, tresor_id=True,
+        help="move a synced tresor to another folder (--path or --default); files stay",
+    )
+    register(
+        "forget", _configure_forget, forget, tresor_id=True,
+        help="forget the remembered folder of a tresor that doesn't sync; files stay",
     )
 
 

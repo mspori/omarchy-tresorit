@@ -63,6 +63,8 @@
   "confirm.genericMessage": "Tresorit needs your confirmation to go on.",
   "confirm.genericConfirm": "Continue",
 
+  "action.cancel": "Cancel",
+
   "time.justNow": "Just now",
   "time.minutesAgo": { "one": "%1 min ago", "other": "%1 min ago" },
   "time.hoursAgo": { "one": "%1 h ago", "other": "%1 h ago" },

@@ -1,49 +1,586 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import Quickshell
 import qs.Commons
 import qs.Commons as Commons
+import qs.Ui
+import "../Model.js" as Model
+import "Cursor.js" as Cursor
 
-// PLACEHOLDER from T29 (preview harness). T37 replaces this file with the
-// real panel body. It only proves tools/preview-panel.sh end to end: it lists
-// the service phase and every tresor name as plain text, so a fixture with
-// markup-shaped names shows them literally.
+// The panel body (contracts §12): the frame the content components plug into.
+//
+//   hero slot      ui/StatusHero.qml     always (quiet loading line first)
+//   setup slot     ui/SetupCard.qml      not installed / unreachable / paused / signed out
+//   tabs           Tresors | Activity    signed in and running
+//   separator
+//   body slot      ui/TresorList.qml or ui/ActivityList.qml, in a Flickable
+//   footer slot    ui/AccountSection.qml signed in and running
+//
+// It owns the keyboard cursor (ui/Cursor.js), the selected tab, the expanded
+// tresor row and the confirmation dialog. Panel.qml (T47) puts it inside a
+// PanelKeyCatcher and forwards the catcher's signals:
+//
+//   onMoveRequested:     function(dx, dy) { content.handleMove(dx, dy) }
+//   onReturnRequested:   content.handleReturn()
+//   onActivateRequested: function(m) { content.handleActivate(m) }
+//   onTextKey:           function(t, m) { content.handleText(t, m) }
+//   onCloseRequested:    content.handleClose()
+//   onDeleteRequested:   content.handleDelete()
+//
+// connects closeRequested() / pickFolderRequested(tresorId), sets
+// keyTarget to the catcher (the dialog gives the focus back to it), and calls
+// reset() when the panel opens. handleKey(event) does the same from a raw key
+// event, for a host without a catcher.
+//
+// Slot components all take the same properties, set by bindSlot():
+//   service, strings, host (this item), cursor (position or null),
+//   phase (displayPhase), foreground, urgent, dim, fontFamily
+// TresorList also gets expandedTresorId. A slot reports what it can focus
+// through:
+//   readonly property var cursorItems   Cursor.js items of its section, top to
+//                                       bottom (hero -> "header", setup ->
+//                                       "setup", tresors -> "rows", activity
+//                                       -> "files", account -> "footer")
+//   function activate(target, how)      Enter/Space on one of them; target is
+//                                       Cursor.activate()'s result, how =
+//                                       {toggle, modifiers}: toggle is true
+//                                       for Space (flip the switch, §12)
+//   function cursorTarget(id)           (body slots) the Item to scroll to.
+//                                       It must return a laid-out item:
+//                                       rebuilt Repeater rows sit at y=0 until
+//                                       the next polish, so call forceLayout()
+//                                       on their Column/positioner first
+//   function deleteRequested(target)    (optional) Delete / x
+// and calls back into the host:
+//   host.hoverAt(item, mouse, section, id, part)
+//                                       from a hover MouseArea's
+//                                       onPositionChanged: moves the cursor
+//                                       only when the pointer really moved
+//                                       (rows rebuilt or scrolled under a
+//                                       resting pointer don't count)
+//   host.pointAt(section, id, part)     the same without that check, for
+//                                       controls that only report hovered
+//                                       (ToggleSwitch)
+//   host.setExpanded(tresorId)          "" collapses; Esc collapses first
+//   host.pickFolder(tresorId)           custom folder picker (T43)
 Item {
   id: root
 
   property var service: null
-  // Harness hints (tools/preview/fixtures/*.json "ui"), kept for T37.
+  // A Commons.Translations; one reading ../i18n is used when none is passed.
+  property var strings: ownStrings
+  property color foreground: Commons.Color.foreground
+  property color urgent: Commons.Color.urgent
+  readonly property color dim: Qt.darker(foreground, 1.55)
+  property string fontFamily: Style.font.family
+  // Tallest the content asks for before the body scrolls. A host that sets
+  // height itself (KeyboardPanel's fittedContentHeight) wins.
+  property real maxHeight: Style.space(560)
+
+  // Harness hints (tools/preview/fixtures/*.json "ui").
   property string initialTab: "tresors"
   property var previewCursor: null
   property string expandedTresorId: ""
 
+  // The body's scrolling list, for the host (as in the Dropbox panel).
+  readonly property alias panelFlick: flick
+  // The item that takes the keys (Panel.qml's PanelKeyCatcher). The dialog
+  // hands the focus back to it when it closes, like the agents panel's
+  // focusKeys(); without one, to this item's parent.
+  property Item keyTarget: null
+
+  signal closeRequested()
+  signal pickFolderRequested(string tresorId)
+
+  // ---------------------------------------------------------------------
+  // Phase and visibility
+
+  readonly property var knownPhases: ["notInstalled", "unavailable", "stopped", "signedOut", "restricted", "error", "syncing", "idle"]
+  // "loading" until the first snapshot; after it, a phase that isn't one of
+  // §4's (including "") reads as "unavailable".
+  readonly property string displayPhase: {
+    if (!service || !service.hasSnapshot) return "loading"
+    var p = String(service.phase || "")
+    return knownPhases.indexOf(p) >= 0 ? p : "unavailable"
+  }
+  readonly property bool loading: displayPhase === "loading"
+  // Only the phase decides, never running/authenticated: the service flips
+  // the phase optimistically (pausing reads "stopped" at once) while those
+  // follow at the next snapshot, and the view must agree with the hero.
+  readonly property bool showTabs: ["restricted", "error", "syncing", "idle"].indexOf(displayPhase) >= 0
+  readonly property bool showSetup: ["notInstalled", "unavailable", "stopped", "signedOut"].indexOf(displayPhase) >= 0
+
+  property string currentTab: initialTab === "activity" ? "activity" : "tresors"
+  onInitialTabChanged: currentTab = initialTab === "activity" ? "activity" : "tresors"
+
+  // The service watches activity only while the tab is on screen.
+  Binding {
+    target: root.service
+    property: "activityVisible"
+    value: root.showTabs && root.currentTab === "activity"
+    when: root.service !== null
+  }
+
+  function selectTab(tab) {
+    if (tab !== "tresors" && tab !== "activity") return
+    // An expanded row on the other tab would be collapsed invisibly by Esc.
+    if (tab !== currentTab) expandedTresorId = ""
+    currentTab = tab
+    flick.contentY = 0
+  }
+
+  // ---------------------------------------------------------------------
+  // Cursor
+
+  // The focused position (Cursor.js), kept on the same item id across data
+  // changes. `cursor` is what slots highlight: null until a key or the mouse
+  // shows it.
+  property var cursorPos: null
+  property bool cursorActive: false
+  // Whether the keys (or a preview hint) placed the cursor last. Only then
+  // does the list follow the focused row when data moves it: a cursor the
+  // pointer placed stays put, so the list never moves under the mouse.
+  property bool _cursorByKeys: false
+  readonly property var cursor: cursorActive ? cursorPos : null
+
+  function _items(slot) {
+    return slot && slot.item && slot.item.cursorItems ? slot.item.cursorItems : []
+  }
+
+  readonly property var layout: ({
+    rtl: false,  // PanelKeyCatcher already mirrors Left/Right (see Cursor.js)
+    sections: [
+      { id: "header", items: _items(heroSlot) },
+      { id: "setup", items: showSetup ? _items(setupSlot) : [] },
+      { id: "tabs", items: showTabs ? [{ id: "tabs", parts: ["tresors", "activity"], current: currentTab }] : [] },
+      { id: "rows", items: showTabs && currentTab === "tresors" ? _items(bodySlot) : [] },
+      { id: "files", items: showTabs && currentTab === "activity" ? _items(bodySlot) : [] },
+      { id: "footer", items: showTabs ? _items(footerSlot) : [] }
+    ]
+  })
+
+  onLayoutChanged: {
+    // Rows may now sit under a resting pointer: only real movement after
+    // this counts as hover.
+    pointerGate.reset()
+    if (cursorPos) {
+      cursorPos = Cursor.normalize(cursorPos, layout)
+      // The focused row may have moved (renamed, started syncing, ...).
+      if (cursorActive && _cursorByKeys) scrollCursorIntoView()
+    }
+    _dropMissingExpanded()
+  }
+  onExpandedTresorIdChanged: _dropMissingExpanded()
+  onShowTabsChanged: if (!showTabs) expandedTresorId = ""
+
+  // Collapse when the expanded tresor isn't in the shown list any more, so
+  // Esc never collapses a row nobody sees. Checked only once the tresor list
+  // is loaded: an id given before that (a createObject() property, the
+  // harness hint) waits for the list. Leaving the list (tab switch, tabs
+  // hidden) clears it in selectTab() and onShowTabsChanged.
+  function _dropMissingExpanded() {
+    if (expandedTresorId === "") return
+    if (!showTabs || currentTab !== "tresors" || bodySlot.status !== Loader.Ready) return
+    var rowsItems = layout.sections[3].items
+    for (var i = 0; i < rowsItems.length; i++) {
+      if (rowsItems[i] && String(rowsItems[i].id) === expandedTresorId) return
+    }
+    expandedTresorId = ""
+  }
+  onPreviewCursorChanged: showCursorAt(previewCursor)
+
+  // Puts the cursor on a position ({section, index | id, part}) and shows it.
+  function showCursorAt(pos) {
+    if (!pos) return
+    cursorPos = Cursor.normalize(pos, layout)
+    cursorActive = cursorPos !== null
+    _cursorByKeys = true
+    scrollCursorIntoView()
+  }
+
+  // A slot reports the mouse over one of its items. No scrolling: the item
+  // is already under the pointer, and a pending keyboard scroll ends.
+  function pointAt(section, id, part) {
+    // The pointer is over the dialog's scrim, not the row beneath it.
+    if (dialogOpen) return
+    var pos = Cursor.normalize({ section: section, id: id, index: 0, part: part }, layout)
+    if (!pos) return
+    _scrollPending = false
+    _cursorByKeys = false
+    cursorPos = pos
+    cursorActive = true
+  }
+
+  // Hover from a MouseArea's onPositionChanged(mouse) on `item`. Ignored
+  // unless the pointer moved in this item's coordinates (PointerMoveGate):
+  // a list rebuilt or scrolled under a resting pointer sends hover events
+  // too, and following them would move the cursor to whatever row landed
+  // there.
+  function hoverAt(item, mouse, section, id, part) {
+    if (dialogOpen) return
+    if (!pointerGate.moved(item, mouse)) return
+    pointAt(section, id, part)
+  }
+
+  PointerMoveGate {
+    id: pointerGate
+    referenceItem: root
+  }
+
+  function setExpanded(tresorId) {
+    expandedTresorId = tresorId === undefined || tresorId === null ? "" : String(tresorId)
+  }
+
+  function pickFolder(tresorId) {
+    pickFolderRequested(String(tresorId))
+  }
+
+  // For the panel opening: no cursor, nothing expanded, top of the list.
+  function reset() {
+    _scrollPending = false
+    _scrollItem = null
+    cursorActive = false
+    cursorPos = null
+    expandedTresorId = ""
+    flick.contentY = 0
+  }
+
+  // ---------------------------------------------------------------------
+  // Keys
+
+  readonly property bool dialogOpen: confirmDialog.opened
+  property bool _returnPending: false
+
+  function handleMove(dx, dy) {
+    if (dialogOpen) {
+      if (dx !== 0) confirmDialog.selectedIndex = confirmDialog.selectedIndex === 0 ? 1 : 0
+      return
+    }
+    // The keys reflow nothing under the pointer by themselves, but a moved
+    // cursor must not be taken back by the next stray hover event.
+    pointerGate.reset()
+    _cursorByKeys = true
+    // The first key only shows the cursor, as in the Dropbox panel.
+    if (!cursorActive || !cursorPos) {
+      cursorPos = Cursor.normalize(cursorPos, layout)
+      cursorActive = cursorPos !== null
+    } else {
+      cursorPos = Cursor.move(cursorPos, layout, dx, dy)
+    }
+    scrollCursorIntoView()
+  }
+
+  // PanelKeyCatcher sends returnRequested() just before activateRequested()
+  // for Enter, and only activateRequested() for Space.
+  function handleReturn() {
+    _returnPending = true
+  }
+
+  function handleActivate(modifiers) {
+    var isReturn = _returnPending
+    _returnPending = false
+    if (dialogOpen) {
+      // Only Enter answers the dialog, as in ConfirmDialog.handleKey: a
+      // Space meant for a row switch must not confirm.
+      if (!isReturn) return
+      if (confirmDialog.selectedIndex === 0) confirmDialog.canceled()
+      else confirmDialog.confirmed()
+      return
+    }
+    if (!cursorActive || !cursorPos) return
+    var target = Cursor.activate(cursorPos, layout)
+    if (!target) return
+    if (target.section === "tabs") {
+      selectTab(target.part)
+      return
+    }
+    var slot = slotFor(target.section)
+    if (slot && slot.item && typeof slot.item.activate === "function")
+      slot.item.activate(target, { toggle: !isReturn, modifiers: modifiers || 0 })
+  }
+
+  function handleText(text, modifiers) {
+    if (dialogOpen) return
+    if (text === "r" || text === "R") {
+      if (service) service.refresh()
+    } else if (text === "." || text === "m" || text === "M") {
+      if (cursorActive && cursorPos && cursorPos.section === "rows")
+        setExpanded(expandedTresorId === String(cursorPos.id) ? "" : cursorPos.id)
+    }
+  }
+
+  // Esc: cancel the dialog, else collapse an expanded row, else close.
+  function handleClose() {
+    if (dialogOpen) confirmDialog.canceled()
+    else if (expandedTresorId !== "") setExpanded("")
+    else closeRequested()
+  }
+
+  function handleDelete() {
+    if (dialogOpen || !cursorActive || !cursorPos) return
+    var target = Cursor.activate(cursorPos, layout)
+    var slot = target ? slotFor(target.section) : null
+    if (slot && slot.item && typeof slot.item.deleteRequested === "function")
+      slot.item.deleteRequested(target)
+  }
+
+  // A raw key event, mapped like PanelKeyCatcher maps it. True when used.
+  function handleKey(event) {
+    if (dialogOpen) return confirmDialog.handleKey(event)
+    var key = Util.readingKey(event, true)
+    var t = event.text || ""
+    if (key === Qt.Key_Escape) handleClose()
+    else if (key === Qt.Key_Down || t === "j") handleMove(0, 1)
+    else if (key === Qt.Key_Up || t === "k") handleMove(0, -1)
+    else if (key === Qt.Key_Right) handleMove(1, 0)
+    else if (key === Qt.Key_Left) handleMove(-1, 0)
+    else if (key === Qt.Key_Return || key === Qt.Key_Enter) {
+      handleReturn()
+      handleActivate(event.modifiers)
+    } else if (key === Qt.Key_Space) handleActivate(event.modifiers)
+    else if (key === Qt.Key_Delete || t === "x" || t === "X") handleDelete()
+    else if (["r", "R", ".", "m", "M"].indexOf(t) >= 0) handleText(t, event.modifiers)
+    else return false
+    return true
+  }
+
+  function focusKeys() {
+    var target = keyTarget || parent
+    if (target) target.forceActiveFocus()
+  }
+
+  function slotFor(section) {
+    if (section === "header") return heroSlot
+    if (section === "setup") return setupSlot
+    if (section === "rows" || section === "files") return bodySlot
+    if (section === "footer") return footerSlot
+    return null
+  }
+
+  // ---------------------------------------------------------------------
+  // Scrolling (v1 scrollCursorIntoView)
+
+  // Asks for the focused item to be kept in view. The request stays open
+  // (_scrollPending) until the user scrolls by hand or the cursor goes, and
+  // is applied again whenever the list's geometry changes: right after
+  // creation, or after a data change, the rows aren't laid out yet and the
+  // Flickable hasn't reached its final height.
+  property bool _scrollPending: false
+  // The focused item last scrolled to: rebuilt rows are positioned at the
+  // next polish, so its move or resize applies the request again.
+  property Item _scrollItem: null
+
+  Connections {
+    target: root._scrollItem
+    function onYChanged() { if (root._scrollPending) Qt.callLater(root._applyScroll) }
+    function onHeightChanged() { if (root._scrollPending) Qt.callLater(root._applyScroll) }
+  }
+
+  function scrollCursorIntoView() {
+    var target = Cursor.scrollTarget(cursorPos)
+    if (!target) {
+      _scrollPending = false
+      // Above the list: show its top.
+      if (cursorPos && (cursorPos.section === "header" || cursorPos.section === "tabs")) flick.contentY = 0
+      return
+    }
+    _scrollPending = true
+    Qt.callLater(_applyScroll)
+  }
+
+  function _applyScroll() {
+    if (!_scrollPending || !cursorActive) return
+    var target = Cursor.scrollTarget(cursorPos)
+    var body = bodySlot.item
+    var item = target && body && typeof body.cursorTarget === "function" ? body.cursorTarget(target.id) : null
+    _scrollItem = item
+    if (!item || !item.visible || item.height <= 0 || flick.height <= 0) return
+    var margin = Style.space(6)
+    var itemTop = item.mapToItem(flick.contentItem, 0, 0).y
+    var itemBottom = itemTop + item.height
+    var maxY = Math.max(0, flick.contentHeight - flick.height)
+    var y = Math.min(flick.contentY, maxY)
+    if (itemTop < y + margin) y = itemTop - margin
+    else if (itemBottom > y + flick.height - margin) y = itemBottom + margin - flick.height
+    y = Math.max(0, Math.min(maxY, y))
+    if (y !== flick.contentY) flick.contentY = y
+  }
+
+  // ---------------------------------------------------------------------
+  // Layout
+
+  Commons.Translations { id: ownStrings; directory: Qt.resolvedUrl("..") + "i18n" }
+
+  readonly property real sectionSpacing: Style.space(12)
+  readonly property real fixedHeight: fixedTop.implicitHeight
+    + (bodyArea.visible ? sectionSpacing : 0)
+    + (footerSlot.visible ? footerSlot.implicitHeight + sectionSpacing : 0)
+
   implicitWidth: Style.space(380)
-  implicitHeight: column.implicitHeight
+  // Tall enough for the confirmation card while it's open, even over the
+  // short setup and loading states.
+  implicitHeight: Math.max(dialogOpen ? Style.space(220) : 0,
+    Math.min(maxHeight, fixedHeight + (bodyArea.visible ? bodySlot.implicitHeight : 0)))
+
+  // The slots' common properties, bound once each one loads.
+  function bindSlot(item) {
+    if (!item) return
+    item.service = Qt.binding(function() { return root.service })
+    item.strings = Qt.binding(function() { return root.strings })
+    item.host = root
+    item.cursor = Qt.binding(function() { return root.cursor })
+    item.phase = Qt.binding(function() { return root.displayPhase })
+    item.foreground = Qt.binding(function() { return root.foreground })
+    item.urgent = Qt.binding(function() { return root.urgent })
+    item.dim = Qt.binding(function() { return root.dim })
+    item.fontFamily = Qt.binding(function() { return root.fontFamily })
+    if ("expandedTresorId" in item) item.expandedTresorId = Qt.binding(function() { return root.expandedTresorId })
+  }
 
   Column {
-    id: column
+    id: fixedTop
     width: parent.width
-    spacing: Style.space(6)
+    spacing: root.sectionSpacing
 
-    PlainText {
+    Loader {
+      id: heroSlot
       width: parent.width
-      font.bold: true
-      text: root.service ? root.service.phase : ""
+      source: "StatusHero.qml"
+      onLoaded: root.bindSlot(item)
     }
 
-    PlainText {
+    Loader {
+      id: setupSlot
       width: parent.width
-      color: Commons.Color.muted
-      text: root.initialTab
+      visible: root.showSetup
+      active: root.showSetup
+      source: "SetupCard.qml"
+      onLoaded: root.bindSlot(item)
     }
 
-    Repeater {
-      model: root.service && root.service.tresors ? root.service.tresors : []
+    Row {
+      id: tabs
+      visible: root.showTabs
+      spacing: Style.space(6)
 
-      PlainText {
-        required property var modelData
-        width: column.width
-        text: (modelData.synced ? "▣ " : "▢ ") + modelData.name
+      Repeater {
+        model: ["tresors", "activity"]
+
+        CursorSurface {
+          id: tab
+          required property string modelData
+          readonly property bool selected: root.currentTab === modelData
+          hasCursor: !!root.cursor && root.cursor.section === "tabs" && root.cursor.part === modelData
+          current: selected
+          foreground: root.foreground
+          implicitWidth: tabLabel.implicitWidth + Style.space(20)
+          implicitHeight: tabLabel.implicitHeight + Style.space(10)
+
+          PlainText {
+            id: tabLabel
+            anchors.centerIn: parent
+            text: tab.modelData === "activity" ? root.strings.t("tabs.activity") : root.strings.t("tabs.tresors")
+            color: tab.selected ? root.foreground : root.dim
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.bodySmall
+          }
+
+          MouseArea {
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onPositionChanged: function(mouse) { root.hoverAt(tab, mouse, "tabs", "tabs", tab.modelData) }
+            onClicked: root.selectTab(tab.modelData)
+          }
+        }
       }
     }
+
+    PanelSeparator {
+      visible: root.showTabs
+      foreground: root.foreground
+    }
+  }
+
+  Item {
+    id: bodyArea
+    visible: root.showTabs
+    anchors.top: fixedTop.bottom
+    anchors.topMargin: root.sectionSpacing
+    anchors.bottom: footerSlot.visible ? footerSlot.top : parent.bottom
+    anchors.bottomMargin: footerSlot.visible ? root.sectionSpacing : 0
+    width: parent.width
+
+    // No visible scrollbar (handoff T37): the wheel, a flick or the cursor
+    // scrolls it.
+    Flickable {
+      id: flick
+      anchors.fill: parent
+      contentWidth: width
+      contentHeight: bodySlot.implicitHeight
+      clip: true
+      boundsBehavior: Flickable.StopAtBounds
+      flickableDirection: Flickable.VerticalFlick
+      interactive: contentHeight > height
+      onContentHeightChanged: if (root._scrollPending) Qt.callLater(root._applyScroll)
+      onHeightChanged: if (root._scrollPending) Qt.callLater(root._applyScroll)
+      // Scrolling by hand (wheel, flick) ends the request to follow the
+      // cursor, and data changes stop pulling the list back to it.
+      onMovementStarted: {
+        root._scrollPending = false
+        root._cursorByKeys = false
+      }
+
+      Loader {
+        id: bodySlot
+        width: flick.width
+        active: root.showTabs
+        source: root.currentTab === "activity" ? "ActivityList.qml" : "TresorList.qml"
+        onLoaded: root.bindSlot(item)
+      }
+    }
+  }
+
+  Loader {
+    id: footerSlot
+    visible: root.showTabs
+    active: root.showTabs
+    anchors.bottom: parent.bottom
+    width: parent.width
+    source: "AccountSection.qml"
+    onLoaded: root.bindSlot(item)
+  }
+
+  // ---------------------------------------------------------------------
+  // Confirmation dialog (pattern: Omarchy's agents panel, deleteConfirm).
+  // While it's open it has the focus and takes every key; the handle*()
+  // functions route to it too.
+
+  readonly property var confirmation: service ? Model.confirmationText(service.pendingConfirmation, strings.t, strings.tn,
+    Commons.I18n.formatNumber, Quickshell.env("HOME")) : null
+
+  ConfirmDialog {
+    id: confirmDialog
+    anchors.fill: parent
+    z: 20
+    opened: !!root.service && !!root.service.pendingConfirmation
+    // Placeholder wording: T42 settles how title and message are shown.
+    message: root.confirmation ? root.confirmation.title + "\n\n" + root.confirmation.message : ""
+    confirmText: root.confirmation ? root.confirmation.confirmLabel : ""
+    cancelText: root.strings.t("action.cancel")
+    foreground: root.foreground
+    fontFamily: root.fontFamily
+    onOpenedChanged: {
+      // Return confirms, as in every Omarchy confirmation.
+      selectedIndex = 1
+      if (opened) forceActiveFocus()
+      else root.focusKeys()
+    }
+    Keys.onPressed: function(event) {
+      handleKey(event)
+      event.accepted = true
+    }
+    onCanceled: if (root.service) root.service.cancelPending()
+    onConfirmed: if (root.service) root.service.confirmPending()
   }
 }

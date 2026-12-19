@@ -115,7 +115,7 @@
       "canDisable": false,
       "canMove": false,
       "canForget": false,
-      "pending": ""
+      "pending": "enabling"
     }
   ],
   "totals": {
@@ -178,5 +178,5 @@
   "lastError": null,
   "notice": null,
   "pendingConfirmation": null,
-  "_comment": "12 files left, active files"
+  "_comment": "12 files left, active files, Finance starting to sync"
 }

@@ -23,10 +23,12 @@ TestCase {
   function rows() {
     return [
       { id: "Documents", name: "Documents", synced: true, syncPath: "/home/u/Tresorit/Documents", pending: "",
+        canDisable: true,
         transfer: { status: "idle", filesLeft: 0, errors: 0 } },
       { id: "Photos", name: "Photos", synced: true, syncPath: "/home/u/Tresorit/Photos", pending: "",
+        canDisable: true,
         transfer: { status: "idle", filesLeft: 0, errors: 0 } },
-      { id: "Archive", name: "Archive", synced: false, pending: "" }
+      { id: "Archive", name: "Archive", synced: false, pending: "", canEnable: true }
     ]
   }
 
@@ -97,8 +99,24 @@ TestCase {
     c.handleReturn(); c.handleActivate(0)  // Enter
     c.handleActivate(0)                    // Space
     c.showCursorAt({ section: "rows", id: "Archive" })
-    c.handleReturn(); c.handleActivate(0)
+    c.handleReturn(); c.handleActivate(0)  // Enter on an available row expands it
+    Assert.equal(c.expandedTresorId, "Archive")
+    c.handleActivate(0)                    // Space syncs it
     Assert.deepEqual(names(c), ["openTresor(Documents)", "disableSync(Documents)", "enableSync(Archive)"])
+  }
+
+  // Enter on an available tresor expands its actions (like ⋯), also when
+  // its old folder is still there: it never opens that folder or syncs.
+  // Enter again closes.
+  function test_enter_on_available_with_old_folder_expands() {
+    var c = make({ tresors: rows().concat([{ id: "Old", name: "Old", synced: false, pending: "", canEnable: true,
+      linkedPath: "/home/u/Work/Old", linkedPathUsable: true }]) })
+    c.showCursorAt({ section: "rows", id: "Old" })
+    c.handleReturn(); c.handleActivate(0)
+    Assert.equal(c.expandedTresorId, "Old")
+    c.handleReturn(); c.handleActivate(0)
+    Assert.equal(c.expandedTresorId, "")
+    Assert.deepEqual(names(c), [], "no openTresor, no enableSync")
   }
 
   function test_tabs_and_right_to_left() {

@@ -565,12 +565,25 @@ function compareNames(a, b) {
   return ia < ib ? -1 : ia > ib ? 1 : 0
 }
 
+// A JS array from a list: an array as it is, an array-like (a QML list
+// wrapper, as createObject(…, {tresors: […]}) or a var property of a C++
+// object hands over, where Array.isArray is false) copied into one, and
+// anything else (undefined, a string, a plain object) as [].
+function listOf(value) {
+  if (Array.isArray(value)) return value
+  if (value === null || value === undefined || typeof value === "string") return []
+  if (typeof value !== "object" && typeof value !== "function") return []
+  var n = value.length
+  if (typeof n !== "number" || !(n >= 0) || n !== Math.floor(n)) return []
+  return Array.prototype.slice.call(value)
+}
+
 // {synced: [], available: []}, each sorted by name (case-insensitive, locale
 // order). Pending rows sit in the group they are moving to. A repeated id is
 // dropped (the first row is kept). The input is not changed.
 function tresorGroups(tresors) {
   var groups = { synced: [], available: [] }
-  var rows = Array.isArray(tresors) ? tresors : []
+  var rows = listOf(tresors)
   var seen = {}
   for (var i = 0; i < rows.length; i++) {
     var row = rows[i]
@@ -889,6 +902,7 @@ if (typeof module !== "undefined") {
     heroMeta: heroMeta,
     tooltip: tooltip,
     progressValue: progressValue,
+    listOf: listOf,
     tresorGroups: tresorGroups,
     tresorMeta: tresorMeta,
     rowSwitch: rowSwitch,

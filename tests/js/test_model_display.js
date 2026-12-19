@@ -256,6 +256,16 @@ const twins = Model.tresorGroups([row("docs", { id: "c" }), row("Docs", { id: "a
 assert.deepEqual(twins.available.map((r) => r.name + "/" + r.id), ["docs/b", "docs/c", "Docs/a"])
 assert.deepEqual(Model.tresorGroups(undefined), { synced: [], available: [] })
 assert.deepEqual(Model.tresorGroups({}), { synced: [], available: [] })
+assert.deepEqual(Model.tresorGroups("Docs"), { synced: [], available: [] })
+// An array-like (a QML list wrapper is one: Array.isArray is false) is read
+// like an array.
+const arrayLike = { length: 2, 0: synced("Docs"), 1: row("Archive") }
+assert.deepEqual(Model.tresorGroups(arrayLike).synced.map((r) => r.name), ["Docs"])
+assert.deepEqual(Model.tresorGroups(arrayLike).available.map((r) => r.name), ["Archive"])
+assert.deepEqual(Model.listOf({ length: -1 }), [])
+assert.deepEqual(Model.listOf({ length: 1.5 }), [])
+assert.deepEqual(Model.listOf(null), [])
+assert.deepEqual(Model.listOf(3), [])
 // A repeated id shows once: the first row wins, wherever it would group.
 const dupes = Model.tresorGroups([
   synced("Docs", { id: "d" }), row("Docs copy", { id: "d" }), row("Other", { id: "o" }),

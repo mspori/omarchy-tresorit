@@ -77,10 +77,13 @@ Column {
     restrictionState: service ? service.restrictionState : ""
   }, strings.t, strings.tn, Commons.I18n.formatNumber) : ({ text: "", urgent: false })
 
-  // service.notice ({messageKey, message}): its key translated, the English
-  // message as the fallback.
+  // The host's own notice (PanelContent.localNotice, e.g. the folder chooser
+  // failed) while set, else service.notice ({messageKey, message}): its key
+  // translated, the English message as the fallback. urgent: true draws it in
+  // the urgent colour.
+  readonly property var shownNotice: host && host.localNotice ? host.localNotice : service ? service.notice : null
   readonly property string noticeText: {
-    var n = service ? service.notice : null
+    var n = shownNotice
     if (!n || typeof n !== "object" || !strings) return ""
     var message = typeof n.message === "string" ? n.message : ""
     var key = typeof n.messageKey === "string" ? n.messageKey : ""
@@ -89,7 +92,7 @@ Column {
     return message
   }
   readonly property string metaText: noticeText !== "" ? noticeText : phaseMeta.text
-  readonly property bool metaUrgent: noticeText === "" && phaseMeta.urgent === true
+  readonly property bool metaUrgent: noticeText !== "" ? shownNotice.urgent === true : phaseMeta.urgent === true
 
   // Whether the meta already says how many files are left ("Syncing 12
   // files", also inside "Syncing 12 files · 2 errors"). The progress caption

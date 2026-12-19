@@ -33,6 +33,25 @@ import "Cursor.js" as Cursor
 // reset() when the panel opens. handleKey(event) does the same from a raw key
 // event, for a host without a catcher.
 //
+// Custom folder picker (T43). "Sync to a custom folder…" and "Change
+// location…" emit pickFolderRequested(tresorId). Zenity needs the keyboard,
+// so the host answers:
+//
+//   onPickFolderRequested: function(id) { <close the panel>; content.requestPicker(id) }
+//   onPickerFinished:      function(id) { <open the panel>; content.restoreFocus(id) }
+//
+// requestPicker(id) remembers where the cursor and the open action strip
+// were, then runs ui/FolderPicker.qml from the tresor's folder. pickerFinished
+// follows every requestPicker() exactly once (picked, cancelled, failed, or
+// not started: an unknown tresor), except one refused because a chooser is
+// already open; that chooser's own pickerFinished follows. A picked folder goes to service.moveSync(id, path) when the
+// tresor syncs at that moment and to service.enableSync(id, path) when it
+// doesn't; the helper's merge/move confirmation then opens in the panel. A
+// chooser that fails shows a short notice in the hero; a cancel says nothing.
+// On that reopen the host calls restoreFocus(id) instead of reset(): it puts
+// the cursor back on the button that asked (or the row's ⋯ if that is gone,
+// or the row) and gives the keys back.
+//
 // Slot components all take the same properties, set by bindSlot():
 //   service, strings, host (this item), cursor (position or null),
 //   phase (displayPhase), foreground, urgent, dim, fontFamily
@@ -95,6 +114,15 @@ Item {
 
   signal closeRequested()
   signal pickFolderRequested(string tresorId)
+  signal pickerFinished(string tresorId)
+
+  // The folder chooser's program and leading arguments (FolderPicker.program);
+  // tests point it at a fake script.
+  property var pickerProgram: ["zenity"]
+  readonly property alias folderPicker: picker
+  // A notice from the panel itself ({messageKey, message, urgent}); the hero
+  // shows it over service.notice. Clears after a few seconds.
+  property var localNotice: null
 
   // ---------------------------------------------------------------------
   // Phase and visibility
@@ -176,16 +204,10 @@ Item {
     // this counts as hover.
     pointerGate.reset()
     if (cursorPos) {
-      var next = Cursor.normalize(cursorPos, layout)
       // A cursor on an action that is gone (the strip closed, by Esc, `.`,
       // ⋯ or a click elsewhere, or the action no longer applies) goes back
-      // to the row's ⋯ button, where the strip opens from. Cursor.js alone
-      // would fall back to the row's first part.
-      if (next && cursorPos.section === "rows" && next.section === "rows" && String(next.id) === String(cursorPos.id)
-          && next.part !== cursorPos.part && tresorRowParts.indexOf(String(cursorPos.part)) < 0) {
-        next = Cursor.normalize({ section: "rows", id: next.id, index: next.index, part: "actions" }, layout) || next
-      }
-      cursorPos = next
+      // to the row's ⋯ button.
+      cursorPos = _normalizeRowCursor(cursorPos)
       // The focused row may have moved (renamed, started syncing, ...).
       if (cursorActive && _cursorByKeys) scrollCursorIntoView()
     }
@@ -295,6 +317,108 @@ Item {
 
   function pickFolder(tresorId) {
     pickFolderRequested(String(tresorId))
+  }
+
+  // Where the cursor was when the picker opened: {tresorId, pos, expanded,
+  // groupSynced}.
+  property var _pickerReturn: null
+
+  function _serviceRow(tresorId) {
+    var rows = service && service.tresors ? service.tresors : []
+    for (let i = 0; i < rows.length; i++) {
+      if (rows[i] && String(rows[i].id) === String(tresorId)) return rows[i]
+    }
+    return null
+  }
+
+  // Runs the folder chooser for one tresor (the panel is closed by then).
+  // Returns whether it started; pickerFinished(tresorId) follows either way,
+  // unless a chooser is already open.
+  function requestPicker(tresorId) {
+    var id = String(tresorId === undefined || tresorId === null ? "" : tresorId)
+    var row = _serviceRow(id)
+    if (picker.running) return false
+    _pickerReturn = {
+      tresorId: id,
+      pos: cursorActive && cursorPos ? Object.assign({}, cursorPos) : null,
+      expanded: expandedTresorId,
+      groupSynced: !!row && Model.rowShowsSynced(row)
+    }
+    if (row && picker.pick(row, service ? service.syncRoot : "")) return true
+    Qt.callLater(function() { root.pickerFinished(id) })
+    return false
+  }
+
+  function _pickerPicked(tresorId, path) {
+    // The row as it is now: it may have started or stopped syncing while
+    // the chooser was open.
+    var row = _serviceRow(tresorId)
+    if (row && service) {
+      if (row.synced === true) service.moveSync(tresorId, path)
+      else service.enableSync(tresorId, path)
+    }
+    pickerFinished(tresorId)
+  }
+
+  function _pickerFailed(tresorId, detail) {
+    console.warn("mspori.tresorit: folder chooser failed: " + detail)
+    localNotice = { messageKey: "tresor.pickerFailed", message: "Couldn't open the folder chooser", urgent: true }
+    pickerFinished(tresorId)
+  }
+
+  // After the panel reopens from the picker: the cursor back where it was,
+  // on this tresor's row, and the keys back to the panel.
+  function restoreFocus(tresorId) {
+    var id = String(tresorId)
+    var saved = _pickerReturn && _pickerReturn.tresorId === id ? _pickerReturn : null
+    _pickerReturn = null
+    if (currentTab !== "tresors") selectTab("tresors")
+    // A host that reset() on open cleared the strip; reopen it unless the
+    // row changed group meanwhile (enabling moves it to SYNCED).
+    if (saved && expandedTresorId === "" && saved.expanded === id) {
+      const row = _serviceRow(id)
+      if (row && Model.rowShowsSynced(row) === saved.groupSynced) setExpanded(id)
+    }
+    var want = saved && saved.pos && saved.pos.section === "rows" && String(saved.pos.id) === id
+      ? saved.pos
+      : cursorPos && cursorPos.section === "rows" && String(cursorPos.id) === id ? cursorPos
+      : { section: "rows", id: id, index: 0, part: "main" }
+    var pos = _normalizeRowCursor(want)
+    if (pos && pos.section === "rows" && String(pos.id) === id) {
+      cursorPos = pos
+      cursorActive = true
+      _cursorByKeys = true
+      scrollCursorIntoView()
+    }
+    if (!dialogOpen) focusKeys()
+  }
+
+  // Cursor.normalize, except that a cursor on a strip action that is gone
+  // goes to the row's ⋯ button, where the strip opens from. Cursor.js alone
+  // would fall back to the row's first part.
+  function _normalizeRowCursor(pos) {
+    var next = Cursor.normalize(pos, layout)
+    if (next && pos.section === "rows" && next.section === "rows" && String(next.id) === String(pos.id)
+        && next.part !== pos.part && tresorRowParts.indexOf(String(pos.part)) < 0) {
+      next = Cursor.normalize({ section: "rows", id: next.id, index: next.index, part: "actions" }, layout) || next
+    }
+    return next
+  }
+
+  Timer {
+    id: localNoticeTimer
+    interval: 4000
+    onTriggered: root.localNotice = null
+  }
+  onLocalNoticeChanged: if (localNotice) localNoticeTimer.restart()
+
+  FolderPicker {
+    id: picker
+    strings: root.strings
+    program: root.pickerProgram
+    onPicked: function(tresorId, path) { root._pickerPicked(tresorId, path) }
+    onCancelled: function(tresorId) { root.pickerFinished(tresorId) }
+    onFailed: function(tresorId, detail) { root._pickerFailed(tresorId, detail) }
   }
 
   // For the panel opening: no cursor, nothing expanded, top of the list.

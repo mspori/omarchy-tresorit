@@ -560,4 +560,17 @@ assert.equal(Model.breakable(""), "")
   assert.deepEqual(Model.activityIds(undefined, "recent"), [])
 }
 
+{
+  const synced = { synced: true, syncPath: "/home/u/Work/Docs/", linkedPath: "/home/u/Old", linkedPathUsable: true }
+  assert.equal(Model.pickerStartFolder(synced, "/home/u/Tresorit", "/home/u"), "/home/u/Work/Docs/")
+  const remembered = { synced: false, syncPath: "", linkedPath: "/home/u/Old//", linkedPathUsable: true }
+  assert.equal(Model.pickerStartFolder(remembered, "/home/u/Tresorit", "/home/u"), "/home/u/Old/")
+  const gone = Object.assign({}, remembered, { linkedPathUsable: false })
+  assert.equal(Model.pickerStartFolder(gone, "/home/u/Tresorit", "/home/u"), "/home/u/Tresorit/")
+  assert.equal(Model.pickerStartFolder({ synced: true, syncPath: "" }, "", "/home/u"), "/home/u/")
+  assert.equal(Model.pickerStartFolder(null, "relative/root", "/home/u"), "/home/u/", "a relative root is skipped")
+  assert.equal(Model.pickerStartFolder({}, "/", ""), "", "/ alone is never a start folder")
+  assert.equal(Model.pickerStartFolder(undefined, undefined, undefined), "")
+}
+
 console.log("test_model_display: ok")

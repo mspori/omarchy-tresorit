@@ -80,6 +80,8 @@
   "tresor.action.forget": "Forget folder",
   "tresor.action.none": "Nothing to do here right now",
   "tresor.action.listName": "Actions for %1",
+  "tresor.pickerTitle": "Choose a folder for %1",
+  "tresor.pickerFailed": "Couldn't open the folder chooser",
 
   "confirm.mergeTitle": "Sync into a folder that isn't empty?",
   "confirm.mergeMessage": { "one": "%2 already contains %1 item. It stays there and will be uploaded to %3.", "other": "%2 already contains %1 items. They stay there and will be uploaded to %3." },

@@ -694,6 +694,24 @@ function rowTargetFolder(row) {
   return text(r.defaultPath)
 }
 
+// Where the custom folder picker (T43) opens: the folder the tresor syncs
+// to, else its remembered folder while that is still usable, else the sync
+// root, else home. An absolute path ending in one "/", so Zenity opens the
+// folder instead of preselecting it as a name in its parent; "" when none of
+// them is an absolute path.
+function pickerStartFolder(row, syncRoot, home) {
+  var r = row || {}
+  var candidates = []
+  if (r.synced === true) candidates.push(r.syncPath)
+  if (r.linkedPathUsable === true) candidates.push(r.linkedPath)
+  candidates.push(syncRoot, home)
+  for (var i = 0; i < candidates.length; i++) {
+    var path = text(candidates[i]).replace(/\/+$/, "")
+    if (path.charAt(0) === "/") return path + "/"
+  }
+  return ""
+}
+
 // The action strip of an expanded tresor row (T41): action ids in the order
 // shown, only those that apply.
 //   sync     enableSync(id): the remembered or default folder; first, so
@@ -951,6 +969,7 @@ if (typeof module !== "undefined") {
     tresorMeta: tresorMeta,
     rowSwitch: rowSwitch,
     rowTargetFolder: rowTargetFolder,
+    pickerStartFolder: pickerStartFolder,
     tresorActions: tresorActions,
     confirmationText: confirmationText,
     confirmName: confirmName,

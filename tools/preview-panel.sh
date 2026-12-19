@@ -12,6 +12,7 @@
 #   tab               -> PanelContent.initialTab ("tresors" | "activity")
 #   cursor            -> PanelContent.previewCursor ({"section": "rows", "index": 1})
 #   expandedTresorId  -> PanelContent.expandedTresorId
+#   localNotice       -> PanelContent.localNotice ({messageKey, message, urgent})
 #   width             -> the content width in px (like --width, which wins)
 # A key FakeService or PanelContent doesn't have prints a warning and is
 # skipped, so fixtures keep working while the panel grows.
@@ -215,7 +216,7 @@ ShellRoot {
     root.content = contentComponent.createObject(host, { service: root.service, width: Qt.binding(function() { return root.contentWidth }) })
     if (!root.content) return fail("could not create PanelContent: " + contentComponent.errorString())
 
-    var hints = { tab: "initialTab", cursor: "previewCursor", expandedTresorId: "expandedTresorId" }
+    var hints = { tab: "initialTab", cursor: "previewCursor", expandedTresorId: "expandedTresorId", localNotice: "localNotice" }
     for (var hint in ui) {
       if (hint === "width") continue
       var prop = hints[hint]

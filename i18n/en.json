@@ -79,5 +79,6 @@
   "error.plugin.syncRootInvalid": "Your Tresorit folder can't be used. Choose a different one in the plugin settings.",
   "error.plugin.timeout": "Tresorit didn't answer in time. Try again.",
   "error.plugin.tresorNotFound": "This tresor no longer exists.",
-  "error.plugin.unknown": "Something went wrong. Try again."
+  "error.plugin.unknown": "Something went wrong. Try again.",
+  "error.plugin.usage": "The plugin sent Tresorit a command it didn't understand. Update the plugin and try again."
 }

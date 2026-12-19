@@ -192,6 +192,10 @@ PLUGIN_ERRORS: dict[str, tuple[str, str]] = dict([
         "rollbackFailed",
         "The change failed and couldn't be fully undone. Check the tresor's folder before you try again.",
     ),
+    _plugin(
+        "usage",
+        "The plugin sent Tresorit a command it didn't understand. Update the plugin and try again.",
+    ),
     _plugin("unknown", PLUGIN_UNKNOWN[1]),
 ])
 

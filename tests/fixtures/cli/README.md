@@ -36,16 +36,29 @@ In `error-codes/` the slug is the error code instead (one file set per code).
 ## Scenarios
 
 `live/` is real output, captured with `tools/capture-fixtures.sh`.
-Redaction is **default-deny**: every value is replaced unless it is known
-CLI wording. What is kept:
+Redaction is **default-deny**: every cell is replaced unless it is CLI
+wording that its column allows. Output is decoded as UTF-8 with undecodable
+bytes replaced, and split into lines on `\n` only (a trailing `\r` is dropped
+only when every line has one); a cell with an undecodable byte is never kept.
+What is kept, and where:
 
-- field labels (`Tresorit daemon:`, `Send logs to server:` …);
-- status words (`running`, `idle`, `indexing`, `Normal`, `yes`, `-` …),
-  numbers, percentages and dates;
-- error codes matching `CLI<Letters>`, and error descriptions that exactly
-  match a known CLI sentence;
-- the CLI's own `--help` lines (listed in the script; the version and usage
-  lines are matched by pattern).
+| kept | only in |
+|---|---|
+| first-column labels the CLI is known to print (listed per command in the script, from the live capture and the binary: `Tresorit daemon:`, `Logged in as:`, `Domain name:` … for `status`; `Send logs to server:`, `Collect usage metrics:` for `logging --status`; `Use system proxy:`, `Type:`, `Host:`, `Port:`, `Username:`, `Is password set:` for `proxy --status`) | column 1 of `status`, `logging-status`, `proxy-status` |
+| status words (`running`, `idle`, `indexing`, `Normal`, `yes`, `-` …) | value columns: the value of a known label, the status column of `transfers` and `transfers --files`, any `file-request --list` cell. Never in a tresor name, path, owner or file name column. |
+| bare numbers and percentages | the files-left and errors columns of `transfers`, the progress column of `transfers --files`, the value of `Port:` |
+| dates (`2026-12-01`, optionally with a time) | `file-request --list` cells (its column layout is unknown, so a count there is replaced too) |
+| error codes in the contracts §6 list (embedded in the script) | the `Error code:` row of an error block |
+| error descriptions that exactly match a known CLI sentence | the `Description:` row of an error block |
+| `-` | the `Trace:` row of an error block |
+| the CLI's own `--help` lines (listed in the script; the version line by pattern, the usage line with the exact command list of v3.5.1303) | `help` |
+
+An output is an error block only if it starts with exactly
+`Error code:\t<code>` and `Description:\t<text>` (two cells each); a table row
+whose first cell happens to be `Error code:` or `Trace:` is an ordinary row.
+A real value that is identical to an allowlisted word (a tresor named `idle`,
+an owner `12`, a label value `2026-01-01`) is kept only in the columns that
+allow that word; anywhere else it is replaced like any other value.
 
 Everything else is replaced:
 
@@ -58,13 +71,14 @@ Everything else is replaced:
 | file names in `transfers --files` | `file<n>`, plus the extension only if it is on a fixed list of common ones (`.pdf`, `.docx`, `.jpg` …) |
 | proxy host / user name | `proxy.example.com` / `proxyuser` |
 | links | `https://example.com/link` |
-| any other value (unknown status, label value, file-request cell, relative path …) | `value<n>` |
+| any other value (unknown status, label value, number or date outside its columns, file-request cell, relative path …) | `value<n>` |
+| an unknown first-column label in `status`, `logging --status`, `proxy --status` | `label<n>:` (its value becomes `value<n>`, even a status word) |
 | columns beyond a command's expected count | `<redacted column>` |
 | unknown error code / description / non-`-` trace | `<redacted code>` / `<redacted description>` / `<redacted trace>` |
-| any stderr line, any unknown help line | `<redacted line>` |
+| any stderr line, any unknown help line, any row after the `Trace:` row of an error block | `<redacted line>` |
 
-Before writing, the script checks every cell again: it must be CLI wording or
-one of the redacted forms above. It also searches the output for real values
+Before writing, the script checks every cell again: it must be CLI wording
+allowed in its column or one of the redacted forms above. It also searches the output for real values
 (account, home directory, user name, tresor names, paths and their
 components, file names), skipping only the allowlisted CLI wording. If any
 check fails, it exits 1, writes nothing and doesn't print the value. A
@@ -83,9 +97,12 @@ successful run first deletes the folder's old `*.stdout`, `*.stderr` and
   sentence or a changed help line shows up as `value<n>` or `<redacted …>`
   until someone adds it to the allowlist in the script, after checking it is
   CLI wording.
-- A real value that is identical to CLI wording (a tresor named `idle`) or to
-  a word of the redacted forms (`Tresor`, `file`, `value` …) is still
-  replaced, but the safety net can't search for it.
+- A real value that is identical to CLI wording (a tresor named `idle`, a
+  number or a date) or to a word of the redacted forms (`Tresor`, `file`,
+  `value` …) is still replaced outside the columns that allow it, but the
+  safety net can't search for it.
+- The transfers probe tresor is passed as `--tresor <name>` (the CLI rejects
+  `--tresor=<name>`); a tresor whose name starts with `-` is never probed.
 
 Every other folder is **hand-written**. Values marked *assumed* were never
 seen from the real CLI.

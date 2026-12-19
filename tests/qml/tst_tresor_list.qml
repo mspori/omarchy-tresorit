@@ -231,15 +231,29 @@ TestCase {
   function test_status_kept_whole_when_narrow() {
     var list = make({ tresors: [synced("Documents", { syncPath: "/home/u/Some/Very/Deep/Folder/Structure/Documents",
       transfer: { status: "error", filesLeft: 0, errors: 2 } }), available("Archive")] })
-    list.width = 260
+    list.width = 330
     list.cursorTarget("Documents")
     var row = rowOf(list, "Documents")
     var loc = find(row, "tresorRowLocation")
     var status = find(row, "tresorRowStatus")
     Assert.equal(status.text, " · 2 files can't sync")
     Assert.ok(!status.truncated, "status whole")
-    Assert.ok(loc.truncated, "location elided")
+    Assert.ok(loc.visible && loc.truncated, "location elided")
     Assert.equal(loc.text, "/home/u/Some/Very/Deep/Folder/Structure/Documents")
+    // The status starts where the elided path's text ends: no gap before " · ".
+    var locEnd = loc.mapToItem(row, 0, 0).x + loc.contentWidth
+    Assert.ok(Math.abs(status.mapToItem(row, 0, 0).x - locEnd) < 1, "status right after the drawn path")
+    Assert.ok(loc.contentWidth <= loc.width + 0.5)
+    // Too narrow for any of the path: the status alone, no separator.
+    list.width = 200
+    list.cursorTarget("Documents")
+    Assert.ok(!loc.visible, "location hidden")
+    Assert.equal(status.text, "2 files can't sync")
+    Assert.ok(status.mapToItem(row, 0, 0).x - find(row, "tresorRowName").mapToItem(row, 0, 0).x < 1, "status at the start")
+    list.width = 380
+    list.cursorTarget("Documents")
+    Assert.ok(loc.visible, "the path is back once there's room")
+    Assert.equal(status.text, " · 2 files can't sync")
     // A line without a separate status ("Not on this device") is one label.
     Assert.ok(!find(rowOf(list, "Archive"), "tresorRowLocation").visible)
     Assert.equal(find(rowOf(list, "Archive"), "tresorRowStatus").text, "Not on this device")

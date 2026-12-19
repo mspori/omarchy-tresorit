@@ -357,6 +357,41 @@ assert.equal(sw(row("A"), "yes").enabled, false)
 assert.deepEqual(sw(undefined, true), { visible: false, checked: false, enabled: false, busy: false })
 
 // ---------------------------------------------------------------------------
+// tresorActions
+
+{
+  const acts = Model.tresorActions
+  const linked = { linkedPath: "/home/u/Work/Old", linkedPathUsable: true, usesDefaultPath: false }
+  // Synced at the default location: no "use default".
+  assert.deepEqual(acts(synced("D", { canMove: true }), true), ["open", "reveal", "change"])
+  // Synced to a custom folder.
+  assert.deepEqual(acts(synced("D", { canMove: true, usesDefaultPath: false }), true), ["open", "reveal", "change", "default"])
+  assert.deepEqual(acts(synced("D", { canMove: false, usesDefaultPath: false }), true), ["open", "reveal"], "no move rights")
+  // Available: syncing comes first.
+  assert.deepEqual(acts(row("A"), true), ["sync", "custom"])
+  // Remembered somewhere other than the default: the default is offered too.
+  assert.deepEqual(acts(row("A", Object.assign({ canForget: true }, linked)), true),
+    ["sync", "syncDefault", "custom", "open", "reveal", "forget"])
+  // Remembered at the default location: once is enough.
+  assert.deepEqual(acts(row("A", { linkedPath: row("A").defaultPath, linkedPathUsable: true }), true),
+    ["sync", "custom", "open", "reveal"])
+  // A remembered folder that is gone: nothing to open, still forgettable.
+  assert.deepEqual(acts(row("A", { linkedPath: "/home/u/Gone", linkedPathUsable: false, canForget: true }), true),
+    ["sync", "custom", "forget"])
+  assert.deepEqual(acts(row("A", { canEnable: false }), true), [], "nothing applies")
+  // Paused: no changes that need the daemon; opening and forgetting stay.
+  assert.deepEqual(acts(synced("D", { canMove: true, usesDefaultPath: false }), false), ["open", "reveal"])
+  assert.deepEqual(acts(row("A", Object.assign({ canForget: true }, linked)), false), ["open", "reveal", "forget"])
+  // While an action runs: no changes at all.
+  assert.deepEqual(acts(synced("D", { canMove: true, pending: "moving" }), true), ["open", "reveal"])
+  assert.deepEqual(acts(row("A", { pending: "enabling", canForget: true }), true), [])
+  assert.deepEqual(acts(undefined, true), [])
+  assert.equal(Model.rowTargetFolder(row("A", linked)), "/home/u/Work/Old")
+  assert.equal(Model.rowTargetFolder(row("A", { linkedPath: "/home/u/Gone", linkedPathUsable: false })), row("A").defaultPath)
+  assert.equal(Model.rowTargetFolder(null), "")
+}
+
+// ---------------------------------------------------------------------------
 // confirmationText
 
 const ct = (c) => Model.confirmationText(c, undefined, undefined, undefined, HOME)

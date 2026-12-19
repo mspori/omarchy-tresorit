@@ -28,7 +28,7 @@ TestCase {
       { id: "Photos", name: "Photos", synced: true, syncPath: "/home/u/Tresorit/Photos", pending: "",
         canDisable: true,
         transfer: { status: "idle", filesLeft: 0, errors: 0 } },
-      { id: "Archive", name: "Archive", synced: false, pending: "", canEnable: true }
+      { id: "Archive", name: "Archive", synced: false, pending: "", canEnable: true, defaultPath: "/home/u/Tresorit/Archive" }
     ]
   }
 
@@ -103,22 +103,32 @@ TestCase {
     c.showCursorAt({ section: "rows", id: "Archive" })
     c.handleReturn(); c.handleActivate(0)  // Enter on an available row expands it
     Assert.equal(c.expandedTresorId, "Archive")
-    c.handleActivate(0)                    // Space syncs it
+    Assert.equal(at(c), "rows:Archive:sync", "the cursor moves onto the strip's first action (T41)")
+    c.handleActivate(0)                    // Space runs it: syncs
     Assert.deepEqual(names(c), ["openTresor(Documents)", "disableSync(Documents)", "enableSync(Archive)"])
   }
 
   // Enter on an available tresor expands its actions (like ⋯), also when
-  // its old folder is still there: it never opens that folder or syncs.
-  // Enter again closes.
+  // its old folder is still there: it never opens that folder or syncs by
+  // itself. Since T41 the cursor moves onto the strip's first action ("Sync
+  // to <old folder>"), so a second Enter syncs; Esc closes the strip and
+  // puts the cursor on ⋯.
   function test_enter_on_available_with_old_folder_expands() {
     var c = make({ tresors: rows().concat([{ id: "Old", name: "Old", synced: false, pending: "", canEnable: true,
       linkedPath: "/home/u/Work/Old", linkedPathUsable: true }]) })
     c.showCursorAt({ section: "rows", id: "Old" })
     c.handleReturn(); c.handleActivate(0)
     Assert.equal(c.expandedTresorId, "Old")
-    c.handleReturn(); c.handleActivate(0)
-    Assert.equal(c.expandedTresorId, "")
+    Assert.equal(at(c), "rows:Old:sync")
     Assert.deepEqual(names(c), [], "no openTresor, no enableSync")
+    c.handleClose()
+    Assert.equal(c.expandedTresorId, "")
+    Assert.equal(at(c), "rows:Old:actions")
+    c.handleReturn(); c.handleActivate(0)  // Enter on ⋯ opens it again
+    Assert.equal(at(c), "rows:Old:sync")
+    c.handleReturn(); c.handleActivate(0)
+    Assert.deepEqual(names(c), ["enableSync(Old)"])
+    Assert.equal(c.expandedTresorId, "")
   }
 
   function test_tabs_and_right_to_left() {

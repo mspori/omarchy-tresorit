@@ -208,7 +208,8 @@ TestCase {
     Assert.ok(c.dialog.activeFocus)
     c.handleClose()
     Assert.ok(catcher.activeFocus, "focus back on the catcher")
-    Assert.equal(at(c), "rows:Photos:main", "cursor on the row that asked")
+    // `.` put the cursor on the strip's first action (T41); it stays there.
+    Assert.equal(at(c), "rows:Photos:open", "cursor where it was when the dialog opened")
     Assert.equal(c.expandedTresorId, "Photos", "its actions still open")
 
     c.showCursorAt({ section: "footer", id: "account" })

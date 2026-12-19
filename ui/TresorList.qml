@@ -49,8 +49,14 @@ Item {
   }
   // A row's parts don't depend on `pending`, so a row keeps them while an
   // action runs and the cursor stays on its switch (handoff T36 review).
+  // The expanded row's action strip is a second line (Cursor.js `actions`).
   readonly property var cursorItems: rows.map(function(row) {
-    return { id: String(row.id), kind: "tresor", parts: root.partsFor(row) }
+    var item = { id: String(row.id), kind: "tresor", parts: root.partsFor(row) }
+    if (expandedTresorId !== "" && String(row.id) === expandedTresorId) {
+      var actions = Model.tresorActions(row, root.running)
+      if (actions.length > 0) item.actions = actions
+    }
+    return item
   })
 
   function partsFor(row) {
@@ -98,13 +104,41 @@ Item {
     host.setExpanded(expandedTresorId === String(id) ? "" : id)
   }
 
-  // Enter/Space from the panel cursor. Space (how.toggle) flips the switch
-  // wherever the cursor is on the row; Enter does what the part does.
+  // An action from the row's strip (ui/TresorActions.qml). Only one that
+  // still applies runs: the row may have changed since the strip was drawn.
+  // Syncing closes the strip, since the row moves to SYNCED; the others
+  // leave it open, so a cancelled confirmation or folder picker returns to
+  // it, and it shows what applies afterwards.
+  function runAction(row, action) {
+    if (!row || !service) return
+    if (Model.tresorActions(row, running).indexOf(action) < 0) return
+    var id = row.id
+    switch (action) {
+    case "open": service.openTresor(id); return
+    case "reveal": service.showTresorInFiles(id); return
+    case "custom":
+    case "change":
+      if (host) host.pickFolder(id)
+      return
+    }
+    if (action === "sync" || action === "syncDefault") {
+      if (host && expandedTresorId === String(id)) host.setExpanded("")
+      if (action === "sync") service.enableSync(id)
+      else service.enableSync(id, String(row.defaultPath))
+    } else if (action === "default") service.useDefaultLocation(id)
+    else if (action === "forget") service.forgetFolder(id)
+  }
+
+  // Enter/Space from the panel cursor. On the ⋯ button both open or close
+  // the strip; elsewhere on the row's own line Space (how.toggle) flips the
+  // switch and Enter does what the part does. In the action strip both run
+  // the focused action, as on a button.
   function activate(target, how) {
     var row = rowById(target.id)
     if (!row) return
-    if ((how && how.toggle) || target.part === "switch") toggleSync(row)
+    if (target.inActions) runAction(row, target.part)
     else if (target.part === "actions") toggleActions(row.id)
+    else if ((how && how.toggle) || target.part === "switch") toggleSync(row)
     else activateMain(row)
   }
 
@@ -231,6 +265,48 @@ Item {
           }
           onSwitchToggled: root.toggleSync(entry.row)
           onActionsRequested: function(id) { root.toggleActions(id) }
+        }
+
+        // The action strip: open while the row is expanded. Its height
+        // animates (ease-out, 180 ms open, 120 ms close); it is clipped
+        // meanwhile and gone once closed.
+        Item {
+          id: stripArea
+          readonly property bool open: rowItem.expanded && entry.row !== null
+          width: entry.width
+          height: open ? strip.implicitHeight : 0
+          visible: height > 0
+          clip: true
+          // Keeps the opening strip in view as it grows (host.reveal()).
+          onHeightChanged: if (open && height > 0 && root.host && typeof root.host.reveal === "function") root.host.reveal(entry)
+
+          Behavior on height {
+            NumberAnimation {
+              duration: stripArea.open ? Style.duration(180) : Style.duration(120)
+              easing.type: Easing.OutCubic
+            }
+          }
+
+          TresorActions {
+            id: strip
+            objectName: "tresorActions"
+            width: parent.width
+            // Kept while it closes, so it doesn't empty mid-animation.
+            row: entry.row
+            strings: root.strings
+            running: root.running
+            home: root.home
+            indent: rowItem.textInset
+            cursorPart: stripArea.open && entry.cursorPart !== ""
+              && ["main", "actions", "switch"].indexOf(entry.cursorPart) < 0 ? entry.cursorPart : ""
+            foreground: root.foreground
+            dim: root.dim
+            fontFamily: root.fontFamily
+            onTriggered: function(action) { root.runAction(entry.row, action) }
+            onHovered: function(action) {
+              if (root.host) root.host.pointAt("rows", entry.stableId, action)
+            }
+          }
         }
       }
     }

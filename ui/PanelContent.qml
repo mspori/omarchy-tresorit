@@ -63,6 +63,9 @@ import "Cursor.js" as Cursor
 //                                       controls that only report hovered
 //                                       (ToggleSwitch)
 //   host.setExpanded(tresorId)          "" collapses; Esc collapses first
+//   host.reveal(item)                   scrolls the list just enough to show
+//                                       item (an opening action strip), never
+//                                       past its top
 //   host.pickFolder(tresorId)           custom folder picker (T43)
 Item {
   id: root
@@ -148,6 +151,9 @@ Item {
   // pointer placed stays put, so the list never moves under the mouse.
   property bool _cursorByKeys: false
   readonly property var cursor: cursorActive ? cursorPos : null
+  // The parts of a tresor row's own line (ui/TresorList.qml); any other part
+  // in the rows section is an action of its strip.
+  readonly property var tresorRowParts: ["main", "actions", "switch"]
 
   function _items(slot) {
     return slot && slot.item && slot.item.cursorItems ? slot.item.cursorItems : []
@@ -170,13 +176,34 @@ Item {
     // this counts as hover.
     pointerGate.reset()
     if (cursorPos) {
-      cursorPos = Cursor.normalize(cursorPos, layout)
+      var next = Cursor.normalize(cursorPos, layout)
+      // A cursor on an action that is gone (the strip closed, by Esc, `.`,
+      // ⋯ or a click elsewhere, or the action no longer applies) goes back
+      // to the row's ⋯ button, where the strip opens from. Cursor.js alone
+      // would fall back to the row's first part.
+      if (next && cursorPos.section === "rows" && next.section === "rows" && String(next.id) === String(cursorPos.id)
+          && next.part !== cursorPos.part && tresorRowParts.indexOf(String(cursorPos.part)) < 0) {
+        next = Cursor.normalize({ section: "rows", id: next.id, index: next.index, part: "actions" }, layout) || next
+      }
+      cursorPos = next
       // The focused row may have moved (renamed, started syncing, ...).
       if (cursorActive && _cursorByKeys) scrollCursorIntoView()
     }
+  }
+  onExpandedTresorIdChanged: {
+    var row = expandedTresorId !== "" ? _expandedRow() : null
+    _expandedGroupSynced = !!row && Model.rowShowsSynced(row)
     _dropMissingExpanded()
   }
-  onExpandedTresorIdChanged: _dropMissingExpanded()
+
+  // Not from onLayoutChanged: the expanded row's action strip is part of the
+  // tresor list's cursorItems, so clearing the id while the layout updates
+  // would re-enter that binding.
+  Connections {
+    target: root.showTabs && root.currentTab === "tresors" ? bodySlot.item : null
+    ignoreUnknownSignals: true
+    function onRowsChanged() { root._dropMissingExpanded() }
+  }
   onShowTabsChanged: if (!showTabs) expandedTresorId = ""
 
   // Collapse when the expanded tresor isn't in the shown list any more, so
@@ -184,13 +211,26 @@ Item {
   // is loaded: an id given before that (a createObject() property, the
   // harness hint) waits for the list. Leaving the list (tab switch, tabs
   // hidden) clears it in selectTab() and onShowTabsChanged.
+  //
+  // Also collapses when the expanded tresor changes group (available <->
+  // synced, by its switch, an action elsewhere or a snapshot): its strip
+  // was for the other group, and the row moves away from where it opened.
+  // The group is the drawn one (Model.rowShowsSynced), so turning the
+  // switch on closes it at once.
+  property bool _expandedGroupSynced: false
+
+  function _expandedRow() {
+    var list = bodySlot.status === Loader.Ready ? bodySlot.item : null
+    if (!list || typeof list.rowById !== "function") return undefined
+    return list.rowById(expandedTresorId)
+  }
+
   function _dropMissingExpanded() {
     if (expandedTresorId === "") return
     if (!showTabs || currentTab !== "tresors" || bodySlot.status !== Loader.Ready) return
-    var rowsItems = layout.sections[3].items
-    for (var i = 0; i < rowsItems.length; i++) {
-      if (rowsItems[i] && String(rowsItems[i].id) === expandedTresorId) return
-    }
+    var row = _expandedRow()
+    if (row === undefined) return
+    if (row !== null && Model.rowShowsSynced(row) === _expandedGroupSynced) return
     expandedTresorId = ""
   }
   onPreviewCursorChanged: showCursorAt(previewCursor)
@@ -233,8 +273,24 @@ Item {
     referenceItem: root
   }
 
+  // Opens one row's action strip ("" closes it).
   function setExpanded(tresorId) {
     expandedTresorId = tresorId === undefined || tresorId === null ? "" : String(tresorId)
+  }
+
+  // Scrolls the body the least that shows all of item, keeping its top in
+  // view when it is taller than the list. Only ever down to it: an item
+  // above the view is left alone (it was opened from where it is).
+  function reveal(item) {
+    if (!item || !item.visible || flick.height <= 0) return
+    var margin = Style.space(6)
+    var top = item.mapToItem(flick.contentItem, 0, 0).y
+    var bottom = top + item.height
+    var maxY = Math.max(0, flick.contentHeight - flick.height)
+    var y = flick.contentY
+    if (bottom + margin > y + flick.height) y = Math.min(bottom + margin - flick.height, top - margin)
+    y = Math.max(0, Math.min(maxY, y))
+    if (y > flick.contentY) flick.contentY = y
   }
 
   function pickFolder(tresorId) {
@@ -307,8 +363,30 @@ Item {
       return
     }
     var slot = slotFor(target.section)
+    var wasExpanded = expandedTresorId
     if (slot && slot.item && typeof slot.item.activate === "function")
       slot.item.activate(target, { toggle: !isReturn, modifiers: modifiers || 0 })
+    _focusOpenedStrip(wasExpanded)
+  }
+
+  // A strip opened from the keyboard (Enter or Space on ⋯ or on an
+  // available row, `.`/M) takes the cursor onto its first action, so an
+  // available tresor syncs with Enter, Enter. Opening it with the mouse
+  // leaves the cursor where it is (setExpanded() alone).
+  function _focusOpenedStrip(wasExpanded) {
+    var id = expandedTresorId
+    if (id === "" || id === wasExpanded || !cursorActive || !cursorPos) return
+    if (cursorPos.section !== "rows" || String(cursorPos.id) !== id) return
+    var items = layout.sections[3].items
+    for (var i = 0; i < items.length; i++) {
+      var item = items[i]
+      if (item && String(item.id) === id && item.actions && item.actions.length > 0) {
+        cursorPos = Cursor.normalize({ section: "rows", id: id, index: i, part: item.actions[0] }, layout)
+        _cursorByKeys = true
+        scrollCursorIntoView()
+        return
+      }
+    }
   }
 
   function handleText(text, modifiers) {
@@ -316,8 +394,11 @@ Item {
     if (text === "r" || text === "R") {
       if (service) service.refresh()
     } else if (text === "." || text === "m" || text === "M") {
-      if (cursorActive && cursorPos && cursorPos.section === "rows")
+      if (cursorActive && cursorPos && cursorPos.section === "rows") {
+        var wasExpanded = expandedTresorId
         setExpanded(expandedTresorId === String(cursorPos.id) ? "" : cursorPos.id)
+        _focusOpenedStrip(wasExpanded)
+      }
     }
   }
 
@@ -555,7 +636,13 @@ Item {
         width: flick.width
         active: root.showTabs
         source: root.currentTab === "activity" ? "ActivityList.qml" : "TresorList.qml"
-        onLoaded: root.bindSlot(item)
+        onLoaded: {
+          root.bindSlot(item)
+          // An id given before the list loaded: its group is known only now.
+          var row = root.expandedTresorId !== "" ? root._expandedRow() : null
+          if (row) root._expandedGroupSynced = Model.rowShowsSynced(row)
+          root._dropMissingExpanded()
+        }
       }
     }
   }

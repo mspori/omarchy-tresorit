@@ -686,6 +686,50 @@ function rowSwitch(row, running) {
   }
 }
 
+// The folder enabling a tresor syncs to (contracts §9, enableSync() with no
+// path): its remembered folder while that is still there, else the default.
+function rowTargetFolder(row) {
+  var r = row || {}
+  if (text(r.linkedPath) !== "" && r.linkedPathUsable === true) return text(r.linkedPath)
+  return text(r.defaultPath)
+}
+
+// The action strip of an expanded tresor row (T41): action ids in the order
+// shown, only those that apply.
+//   sync     enableSync(id): the remembered or default folder; first, so
+//            syncing an available tresor stays one step away
+//   syncDefault  enableSync(id, defaultPath): when the remembered folder is
+//            somewhere other than the default location
+//   custom   pick a folder, then enableSync(id, path)
+//   open     openTresor(id)          synced, or a remembered folder still there
+//   reveal   showTresorInFiles(id)   same
+//   change   pick a folder, then moveSync(id, path)   canMove
+//   default  useDefaultLocation(id)  synced outside the default location
+//   forget   forgetFolder(id)        canForget
+// Changes that need the daemon are left out while it is stopped, and every
+// change while an action on the row is under way.
+function tresorActions(row, running) {
+  var r = row || {}
+  var out = []
+  var idle = rowPending(r) === ""
+  var canChange = running === true && idle
+  var synced = r.synced === true
+  var usableLinked = !synced && text(r.linkedPath) !== "" && r.linkedPathUsable === true
+  if (!synced && canChange && r.canEnable === true) {
+    var target = rowTargetFolder(r)
+    if (target !== "") out.push("sync")
+    if (text(r.defaultPath) !== "" && target !== text(r.defaultPath)) out.push("syncDefault")
+    out.push("custom")
+  }
+  if (synced || usableLinked) out.push("open", "reveal")
+  if (synced && canChange && r.canMove === true) {
+    out.push("change")
+    if (r.usesDefaultPath === false && text(r.defaultPath) !== "") out.push("default")
+  }
+  if (idle && r.canForget === true) out.push("forget")
+  return out
+}
+
 // ---------------------------------------------------------------------------
 // Confirmations
 
@@ -906,6 +950,8 @@ if (typeof module !== "undefined") {
     tresorGroups: tresorGroups,
     tresorMeta: tresorMeta,
     rowSwitch: rowSwitch,
+    rowTargetFolder: rowTargetFolder,
+    tresorActions: tresorActions,
     confirmationText: confirmationText,
     confirmName: confirmName,
     breakable: breakable,

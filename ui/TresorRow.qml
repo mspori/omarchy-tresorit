@@ -73,6 +73,10 @@ CursorSurface {
   readonly property string metaStatusPart: !root.strings || meta.location === "" || meta.status === "" ? ""
     : root.strings.t("tresor.meta").arg("").arg(meta.status)
 
+  // Where the name starts, from the row's leading edge: the action strip
+  // lines its labels up with it.
+  readonly property real textInset: content.anchors.leftMargin + glyph.implicitWidth + mainRow.spacing
+
   hasCursor: cursorPart === "main"
   current: expanded
   readonly property int verticalPadding: Style.spacing.controlPaddingY
@@ -174,23 +178,38 @@ CursorSurface {
           }
 
           // Location (elided in the middle when short of room), then the
-          // status, kept whole.
-          RowLayout {
+          // status, kept whole. The status sits right after the location's
+          // drawn text, so an elided path leaves no gap before " · ". When
+          // the row is too narrow for a few characters of path next to the
+          // status, the location and its separator go and the status
+          // shows alone.
+          Item {
+            id: metaRow
             objectName: "tresorRowMeta"
             readonly property string text: root.meta.text
+            readonly property bool split: root.metaStatusPart !== ""
+            // The fewest pixels of path worth showing (a stub like "/h…s"
+            // says nothing).
+            readonly property real minLocationWidth: location.font.pixelSize * 6
+            readonly property bool showLocation: split && width - Math.ceil(statusMetrics.advanceWidth) >= minLocationWidth
             Layout.fillWidth: true
-            spacing: 0
+            implicitHeight: statusLabel.implicitHeight
+
+            // Measures the status with its separator, independent of what
+            // is shown (no layout widths feed back into it).
+            TextMetrics {
+              id: statusMetrics
+              font: statusLabel.font
+              text: root.metaStatusPart
+            }
 
             PlainText {
+              id: location
               objectName: "tresorRowLocation"
-              visible: root.metaStatusPart !== ""
-              // Never wider than its text; it gives up room first (down to
-              // nothing), since the status won't shrink. Only the labels'
-              // own sizes, no layout widths: those would loop the layout.
-              Layout.fillWidth: true
-              Layout.preferredWidth: Math.ceil(implicitWidth)
-              Layout.maximumWidth: Math.ceil(implicitWidth)
-              Layout.minimumWidth: 0
+              visible: metaRow.showLocation
+              anchors.left: parent.left
+              anchors.verticalCenter: parent.verticalCenter
+              width: Math.max(0, Math.min(Math.ceil(implicitWidth), metaRow.width - Math.ceil(statusMetrics.advanceWidth)))
               text: root.meta.location
               color: root.dim
               font.family: root.fontFamily
@@ -201,14 +220,16 @@ CursorSurface {
             PlainText {
               id: statusLabel
               objectName: "tresorRowStatus"
-              Layout.fillWidth: true
-              Layout.minimumWidth: root.metaStatusPart !== "" ? Math.ceil(implicitWidth) : 0
-              text: root.metaStatusPart !== "" ? root.metaStatusPart : root.meta.text
+              anchors.left: parent.left
+              anchors.leftMargin: location.visible ? Math.ceil(location.contentWidth) : 0
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
+              text: !metaRow.split ? root.meta.text : (metaRow.showLocation ? root.metaStatusPart : root.meta.status)
               color: root.meta.urgent ? root.urgent : root.dim
               font.family: root.fontFamily
               font.pixelSize: Style.font.caption
               // A whole line ("Not syncing · ~/path") elides in the middle.
-              elide: root.metaStatusPart !== "" ? Text.ElideRight : Text.ElideMiddle
+              elide: metaRow.split ? Text.ElideRight : Text.ElideMiddle
             }
           }
         }

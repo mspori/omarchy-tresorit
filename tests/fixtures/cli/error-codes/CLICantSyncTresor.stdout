@@ -1,0 +1,3 @@
+Error code:	CLICantSyncTresor
+Description:	A tresor is already synced to the given path, the path is invalid or you do not have access to it
+Trace:	-

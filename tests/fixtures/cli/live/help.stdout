@@ -1,0 +1,51 @@
+Tresorit command line client, version 3.5.1303.4890. Copyright (C) 2024 Tresorit Kft. - All rights reserved.
+
+Usage: /home/u/.local/share/tresorit/tresorit-cli [-h] [-p] start|stop|status|proxy|login|logout|tresors|sync|drive|transfers|logging|create-directory|create-tresor|file-request
+
+GLOBAL OPTIONS:
+
+    -h, --help              Print help and exit. This option can be used by itself to get an overview on
+                            available commands, or in combination with a command to get detailed
+                            information about it.
+
+    -p, --porcelain         Use machine-friendly output format: headings for various tables are not printed
+                            and columns are always separated by a single tab character.
+
+    start                   Start the Tresorit daemon process. This command will not give an error if the
+                            daemon is already running.
+
+    stop                    Stop the Tresorit daemon process. This command will not give an error if the
+                            daemon is not running.
+
+    status                  Display basic status information.
+
+    proxy                   Review or configure proxy settings.
+
+    login                   Login to an existing account. If you have TOTP set up, you may supply the
+                            one-time password via the --totp option; otherwise, the program will prompt you
+                            for the two-factor code if necessary. Single Sign-On support is coming soon.
+
+    logout                  Logout of the current account. Does not shut down Tresorit.
+
+    tresors                 Print a list of your tresors and where they are synced to. If there are more
+                            than one tresors with the same name, a unique id for those tresors will also be
+                            listed.
+
+    sync                    Start or stop syncing a tresor. Tresors can be specified by their name, or, if
+                            there are multiple tresors with the same name, a unique id shown by the tresors
+                            command.
+
+    drive                   Manage Tresorit Drive.
+
+    transfers               Print a summary of sync activity for all tresors, including current status,
+                            number of files left and errors (if any).
+
+    logging                 Review or configure what diagnostic information is shared with Tresorit.
+
+    create-directory        Create a directory in a tresor.
+
+    create-tresor           Create a tresor.
+
+    file-request            Manage file request links.
+
+

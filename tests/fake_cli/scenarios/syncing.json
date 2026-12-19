@@ -1,0 +1,80 @@
+{
+  "running": true,
+  "account": "user@example.com",
+  "restriction": "Normal",
+  "drive": "",
+  "tresors": [
+    {
+      "name": "Documents",
+      "syncPath": "/home/u/Tresorit/Documents",
+      "owner": "user@example.com",
+      "transfer": {
+        "status": "syncing",
+        "filesLeft": 5,
+        "errors": 0
+      }
+    },
+    {
+      "name": "Photos",
+      "syncPath": "/home/u/Tresorit/Photos",
+      "owner": "user@example.com",
+      "transfer": {
+        "status": "indexing",
+        "filesLeft": 2,
+        "errors": 0
+      }
+    },
+    {
+      "name": "Shared Projects",
+      "syncPath": null,
+      "owner": "owner1@example.com"
+    }
+  ],
+  "activeFiles": [
+    {
+      "tresor": "Documents",
+      "file": "Reports/2026/q4-summary.pdf",
+      "status": "uploading",
+      "progress": "42%"
+    },
+    {
+      "tresor": "Documents",
+      "file": "Reports/2026/budget.xlsx",
+      "status": "uploading",
+      "progress": "0%"
+    },
+    {
+      "tresor": "Documents",
+      "file": "notes.txt",
+      "status": "downloading",
+      "progress": "100%"
+    },
+    {
+      "tresor": "Photos",
+      "file": "2026/12/IMG_0042.jpg",
+      "status": "downloading",
+      "progress": "7%"
+    },
+    {
+      "tresor": "Photos",
+      "file": "2026/12/IMG_0043.jpg",
+      "status": "downloading",
+      "progress": null
+    }
+  ],
+  "logging": {
+    "sendLogs": true,
+    "collectMetrics": true
+  },
+  "proxy": {
+    "useSystemProxy": true,
+    "type": "",
+    "host": "",
+    "port": "",
+    "username": "",
+    "passwordSet": null
+  },
+  "login": {},
+  "failures": {},
+  "delays": {}
+}

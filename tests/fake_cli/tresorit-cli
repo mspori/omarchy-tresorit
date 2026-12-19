@@ -1,0 +1,689 @@
+#!/usr/bin/env python3
+"""Scriptable fake of `tresorit-cli` for tests.
+
+Never talks to Tresorit. Behaviour comes from a JSON state file named in
+FAKE_TRESORIT_STATE; mutating commands rewrite it, so a later `status` sees
+the change. See tests/fake_cli/README.md for the state format.
+
+Environment:
+  FAKE_TRESORIT_ROOT   sandbox folder (required). The state file, the log and
+                       every path argument must lie inside it; anything else
+                       is refused with exit 2 before it is touched.
+  FAKE_TRESORIT_STATE  path of the scenario state file (required)
+  FAKE_TRESORIT_LOG    if set, one JSON line per invocation is appended:
+                       {"argv": [...], "ts": <unix time>, "pid": <pid>}
+"""
+
+from __future__ import annotations
+
+import errno
+import fcntl
+import fnmatch
+import json
+import os
+import pwd
+import shlex
+import signal
+import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import Any
+
+# Descriptions match tests/fixtures/cli/error-codes/<code>.stdout.
+DESCRIPTIONS: dict[str, str] = {
+    "CLIAdminModeNotAllowed": "Admin mode is not allowed for this account",
+    "CLIAlreadyLoggedIn": "You are already logged in",
+    "CLIAlreadySynced": "The specified Tresor is already synced",
+    "CLIAmbiguousTresorId": (
+        "More than one Tresor matches the given name; use the id shown by the tresors command"
+    ),
+    "CLIBadPasswordOrEmail": "Wrong email address or password",
+    "CLICantSyncTresor": (
+        "A tresor is already synced to the given path, the path is invalid "
+        "or you do not have access to it"
+    ),
+    "CLIDaemonNotRunning": "The Tresorit daemon is not running",
+    "CLIFileAlreadyExists": "A file or directory with this name already exists",
+    "CLIForbiddenByPolicy": "This action is forbidden by your company's policy",
+    "CLIInvalidDriveMountPath": "The specified Drive mount path is invalid",
+    "CLIInvalidSyncPath": "The specified sync path is invalid",
+    "CLIInvalidTresorId": "The specified Tresor doesn't exist",
+    "CLIInvalidTwoFactor": "Invalid two factor authentication code",
+    "CLIModalNotification": "Tresorit needs your attention; open the desktop application",
+    "CLINotInAdminMode": "This command requires admin mode",
+    "CLINotLoggedIn": "You are not logged in",
+    "CLIRegistrationRequired": "Registration is required before logging in",
+    "CLISsoEmailChanged": "The email address of your Single Sign-On account has changed",
+    "CLISsoUnavailable": "Single Sign-On is not available",
+    "CLITargetUserIsAlreadyTresorMember": "The user is already a member of this Tresor",
+    "CLITargetUserIsAlreadyTresorMemberInWrongState": (
+        "The user is already a member of this Tresor in a different state"
+    ),
+    "CLITooManyDevices": "You have reached the maximum number of devices",
+    "CLITresorNotSynced": "The specified Tresor is not synced",
+    "CLIUserRestricted": "Your account is restricted",
+    "CLIVersionMismatch": "The command line client and the daemon versions do not match",
+}
+
+GLOBAL_FLAGS = {"-p", "--porcelain"}
+VALUE_OPTIONS = {
+    "--start", "--stop", "--path", "--tresor", "--mount", "--email",
+    "--password", "--totp", "--order-by",
+}
+FLAG_OPTIONS = {
+    "--files", "--unmount", "--unlink", "--wipe", "--sso", "--sso-force",
+    "--password-on-stdin", "--status", "--dont-remember-me", "--list",
+}
+COMMANDS = {
+    "status", "tresors", "transfers", "start", "stop", "sync", "drive",
+    "logout", "login", "logging", "proxy",
+}
+
+
+class CliError(Exception):
+    def __init__(self, code: str, description: str | None = None, exit_code: int = 1):
+        super().__init__(code)
+        self.code = code
+        self.description = description if description is not None else DESCRIPTIONS.get(code, code)
+        self.exit_code = exit_code
+
+
+class UsageError(Exception):
+    pass
+
+
+class SandboxError(Exception):
+    """A path outside FAKE_TRESORIT_ROOT, or a broken setup. Exit 2."""
+
+
+SANDBOX_ROOT = ""
+
+
+def sandbox_root() -> str:
+    raw = os.environ.get("FAKE_TRESORIT_ROOT", "")
+    if not raw or not os.path.isabs(raw):
+        raise SandboxError("FAKE_TRESORIT_ROOT must be set to an absolute folder")
+    root = os.path.realpath(raw)
+    if not os.path.isdir(root):
+        raise SandboxError(f"FAKE_TRESORIT_ROOT is not a folder: {raw}")
+    real_home = os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir)
+    if root == "/" or inside(real_home, root):
+        raise SandboxError(f"FAKE_TRESORIT_ROOT is too broad: {raw}")
+    return root
+
+
+def open_nofollow(path: str, what: str, mode: str) -> Any:
+    """Open a file inside the sandbox without following a symlink at its last component.
+
+    `path` is re-checked here, at the point of use, so a file swapped for a
+    symlink after an earlier check is still refused.
+    """
+    real = guard(path, what)
+    if real != os.path.abspath(path):
+        raise SandboxError(f"refusing {what} reached through a symlink: {path}")
+    flags = {"r": os.O_RDONLY, "a": os.O_WRONLY | os.O_APPEND | os.O_CREAT,
+             "a+": os.O_RDWR | os.O_APPEND | os.O_CREAT}[mode]
+    try:
+        descriptor = os.open(real, flags | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    except OSError as error:
+        if error.errno == errno.ELOOP:
+            raise SandboxError(f"refusing {what} that is a symlink: {path}") from None
+        raise
+    return os.fdopen(descriptor, mode, encoding="utf-8")
+
+
+def guard(path: str, what: str) -> str:
+    """Return the real path of `path`, or refuse when it leaves the sandbox."""
+    real = os.path.realpath(path)
+    if real == SANDBOX_ROOT or not inside(real, SANDBOX_ROOT):
+        raise SandboxError(f"refusing {what} outside FAKE_TRESORIT_ROOT: {path}")
+    return real
+
+
+def error_text(code: str, description: str) -> str:
+    return f"Error code:\t{code}\nDescription:\t{description}\nTrace:\t-\n"
+
+
+# ---------------------------------------------------------------- arguments
+
+def parse_args(argv: list[str]) -> tuple[str, dict[str, Any], list[str]]:
+    """Return (command, options, words). `words` is argv without -p/--porcelain."""
+    command = ""
+    options: dict[str, Any] = {}
+    words: list[str] = []
+    index = 0
+    while index < len(argv):
+        token = argv[index]
+        index += 1
+        if token in GLOBAL_FLAGS:
+            options["porcelain"] = True
+            continue
+        words.append(token)
+        if token in ("-h", "--help"):
+            options["help"] = True
+            continue
+        if not command:
+            if token.startswith("-"):
+                raise UsageError(f"unknown global option: {token}")
+            if token not in COMMANDS:
+                raise UsageError(f"unsupported command: {token}")
+            command = token
+            continue
+        name, has_inline, inline = token.partition("=")
+        if name in VALUE_OPTIONS:
+            if has_inline:
+                value = inline
+            else:
+                if index >= len(argv):
+                    raise UsageError(f"{name} needs a value")
+                value = argv[index]
+                index += 1
+                words.append(value)
+            options[name] = value
+        elif token in FLAG_OPTIONS:
+            options[token] = True
+        else:
+            raise UsageError(f"unsupported argument for {command}: {token}")
+    return command, options, words
+
+
+def rule_tokens(key: str) -> list[str]:
+    try:
+        tokens = shlex.split(key)
+    except ValueError as error:
+        raise SandboxError(f"rule key doesn't parse ({error}): {key!r}") from None
+    tokens = [token for token in tokens if token not in GLOBAL_FLAGS]
+    if not tokens:
+        raise SandboxError(f"empty rule key: {key!r}")
+    return tokens
+
+
+def rule_matches(key: str, words: list[str]) -> int | None:
+    """Score of `key` against the invocation words, or None if it doesn't match.
+
+    The key is split like a shell command line. It matches when its tokens are
+    a prefix of the words. Each token matches its word exactly, or else as an
+    fnmatch pattern (so `*` matches one whole word). Higher scores are more
+    specific: more tokens, then fewer tokens that needed the pattern.
+    """
+    tokens = rule_tokens(key)
+    if len(tokens) > len(words):
+        return None
+    patterned = 0
+    for pattern, word in zip(tokens, words):
+        if pattern == word:
+            continue
+        if not fnmatch.fnmatchcase(word, pattern):
+            return None
+        patterned += 1
+    return len(tokens) * 100 - patterned
+
+
+def best_rule(rules: dict[str, Any], words: list[str]) -> str | None:
+    best: tuple[int, str] | None = None
+    for key in rules:
+        score = rule_matches(key, words)
+        if score is not None and (best is None or score > best[0]):
+            best = (score, key)
+    return best[1] if best else None
+
+
+# ------------------------------------------------------------------- state
+
+class Store:
+    """The state file, locked for the whole read-modify-write."""
+
+    def __init__(self, path: Path):
+        self.path = path
+        guard(str(path), "state file")  # re-checked after any delay
+        if not path.is_file():
+            # Checked before the lock file is created, so no stray .lock.
+            raise SandboxError(f"state file not found: {path}")
+        self.lock_handle = open_nofollow(f"{path}.lock", "state lock", "a+")
+        fcntl.flock(self.lock_handle, fcntl.LOCK_EX)
+        try:
+            with open_nofollow(str(path), "state file", "r") as handle:
+                data = json.load(handle)
+        except SandboxError:
+            self.close()
+            raise
+        except (OSError, ValueError) as error:
+            self.close()
+            raise SandboxError(f"state file unreadable ({error}): {path}") from None
+        if not isinstance(data, dict):
+            self.close()
+            raise SandboxError(f"state file is not a JSON object: {path}")
+        self.data: dict[str, Any] = data
+        self.dirty = False
+
+    def save(self) -> None:
+        if not self.dirty:
+            return
+        descriptor, temp = tempfile.mkstemp(prefix=".fake-state.", dir=self.path.parent)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            json.dump(self.data, handle, indent=2, ensure_ascii=False)
+            handle.write("\n")
+        os.replace(temp, self.path)
+
+    def close(self) -> None:
+        fcntl.flock(self.lock_handle, fcntl.LOCK_UN)
+        self.lock_handle.close()
+
+
+def tresors(state: dict[str, Any]) -> list[dict[str, Any]]:
+    return state.setdefault("tresors", [])
+
+
+def tresor_id(tresor: dict[str, Any]) -> str:
+    return str(tresor.get("id") or tresor.get("name", ""))
+
+
+def labels(state: dict[str, Any]) -> dict[int, str]:
+    """Display name per tresor index: name, or `name (id)` when the name repeats."""
+    counts: dict[str, int] = {}
+    for tresor in tresors(state):
+        counts[tresor["name"]] = counts.get(tresor["name"], 0) + 1
+    return {
+        index: tresor["name"] if counts[tresor["name"]] == 1 else f"{tresor['name']} ({tresor_id(tresor)})"
+        for index, tresor in enumerate(tresors(state))
+    }
+
+
+def is_synced(tresor: dict[str, Any]) -> bool:
+    return bool(tresor.get("syncPath"))
+
+
+def resolve(state: dict[str, Any], query: str) -> int:
+    """Strict: an id, or a name that only one tresor has.
+
+    The printed duplicate label `name (id)` is deliberately not accepted
+    (assumed CLI behaviour), so a caller must extract the id.
+    """
+    by_id = [index for index, tresor in enumerate(tresors(state)) if query == tresor_id(tresor)]
+    if len(by_id) == 1:
+        return by_id[0]
+    by_name = [index for index, tresor in enumerate(tresors(state)) if tresor["name"] == query]
+    if len(by_name) == 1:
+        return by_name[0]
+    if len(by_name) > 1 or len(by_id) > 1:
+        raise CliError("CLIAmbiguousTresorId")
+    raise CliError("CLIInvalidTresorId")
+
+
+def require_daemon(state: dict[str, Any]) -> None:
+    if not state.get("running"):
+        raise CliError("CLIDaemonNotRunning")
+
+
+def require_login(state: dict[str, Any]) -> None:
+    require_daemon(state)
+    if not state.get("account"):
+        raise CliError("CLINotLoggedIn")
+
+
+def dash(value: Any) -> str:
+    return "-" if value in (None, "") else str(value)
+
+
+def yes_no(value: Any) -> str:
+    if value is None or value == "":
+        return "-"
+    return "yes" if value else "no"
+
+
+def inside(path: str, root: str) -> bool:
+    try:
+        return os.path.commonpath([path, root]) == root
+    except ValueError:
+        return False
+
+
+# ---------------------------------------------------------------- commands
+
+def cmd_status(state: dict[str, Any], options: dict[str, Any]) -> str:
+    running = bool(state.get("running"))
+    account = state.get("account") if running else None
+    lines = [
+        ("Tresorit daemon", "running" if running else "not running"),
+        ("Drive mount path", state.get("drive") if running and account else None),
+        ("Logged in as", account),
+        ("Restriction state", state.get("restriction") if account else None),
+    ]
+    return "".join(f"{label}:\t{dash(value)}\n" for label, value in lines)
+
+
+def cmd_tresors(state: dict[str, Any], options: dict[str, Any]) -> str:
+    require_login(state)
+    names = labels(state)
+    return "".join(
+        f"{names[index]}\t{dash(tresor.get('syncPath'))}\t{dash(tresor.get('owner'))}\n"
+        for index, tresor in enumerate(tresors(state))
+    )
+
+
+def cmd_transfers(state: dict[str, Any], options: dict[str, Any]) -> str:
+    require_login(state)
+    names = labels(state)
+    selected = [index for index, tresor in enumerate(tresors(state)) if is_synced(tresor)]
+    if "--tresor" in options:
+        index = resolve(state, options["--tresor"])
+        if not is_synced(tresors(state)[index]):
+            raise CliError("CLITresorNotSynced")
+        selected = [index]
+    if options.get("--files"):
+        output = []
+        for item in state.get("activeFiles", []):
+            try:
+                index = resolve(state, str(item.get("tresor", "")))
+            except CliError:
+                continue
+            if index in selected:
+                output.append(
+                    f"{names[index]}\t{item.get('file', '')}\t{item.get('status', '')}"
+                    f"\t{dash(item.get('progress'))}\n"
+                )
+        return "".join(output)
+    output = []
+    for index in selected:
+        transfer = tresors(state)[index].get("transfer") or {}
+        output.append(
+            f"{names[index]}\t{transfer.get('status', 'idle')}"
+            f"\t{int(transfer.get('filesLeft', 0))}\t{int(transfer.get('errors', 0))}\n"
+        )
+    return "".join(output)
+
+
+def cmd_start(state: dict[str, Any], options: dict[str, Any]) -> str:
+    state["running"] = True
+    return ""
+
+
+def cmd_stop(state: dict[str, Any], options: dict[str, Any]) -> str:
+    state["running"] = False
+    return ""
+
+
+def cmd_sync(state: dict[str, Any], options: dict[str, Any]) -> str:
+    starting = "--start" in options
+    if starting == ("--stop" in options):
+        raise UsageError("sync needs exactly one of --start or --stop")
+    require_login(state)
+    index = resolve(state, options["--start"] if starting else options["--stop"])
+    tresor = tresors(state)[index]
+    if not starting:
+        if not is_synced(tresor):
+            raise CliError("CLITresorNotSynced")
+        tresor["syncPath"] = None
+        tresor_key = tresor_id(tresor)
+        state["activeFiles"] = [
+            item for item in state.get("activeFiles", [])
+            if str(item.get("tresor")) not in (tresor_key, labels(state)[index])
+        ]
+        return ""
+    if is_synced(tresor):
+        raise CliError("CLIAlreadySynced")
+    raw_path = options.get("--path", "")
+    if not raw_path or not os.path.isabs(raw_path):
+        raise CliError("CLIInvalidSyncPath")
+    path = os.path.normpath(raw_path)
+    real = guard(path, "sync path")
+    if not os.path.isdir(real) or not os.access(real, os.W_OK | os.X_OK):
+        raise CliError("CLIInvalidSyncPath")
+    drive = state.get("drive")
+    if drive and (inside(path, drive) or inside(drive, path)):
+        raise CliError("CLIInvalidSyncPath")
+    for other_index, other in enumerate(tresors(state)):
+        other_path = other.get("syncPath")
+        if other_index != index and other_path and (inside(path, other_path) or inside(other_path, path)):
+            raise CliError("CLICantSyncTresor")
+    tresor["syncPath"] = path
+    tresor.setdefault("transfer", {"status": "idle", "filesLeft": 0, "errors": 0})
+    return ""
+
+
+def cmd_drive(state: dict[str, Any], options: dict[str, Any]) -> str:
+    mounting = "--mount" in options
+    if mounting == bool(options.get("--unmount")):
+        raise UsageError("drive needs exactly one of --mount or --unmount")
+    require_login(state)
+    if not mounting:
+        state["drive"] = ""
+        return ""
+    raw_path = options["--mount"]
+    if not raw_path or not os.path.isabs(raw_path):
+        raise CliError("CLIInvalidDriveMountPath")
+    path = os.path.normpath(raw_path)
+    real = guard(path, "Drive mount path")
+    for tresor in tresors(state):
+        sync_path = tresor.get("syncPath")
+        if sync_path and inside(path, sync_path):
+            raise CliError("CLIInvalidDriveMountPath")
+    if not os.path.isdir(real):
+        if not os.path.isdir(os.path.dirname(real)) or os.path.lexists(real):
+            raise CliError("CLIInvalidDriveMountPath")
+        try:
+            os.mkdir(real)
+        except OSError:
+            raise CliError("CLIInvalidDriveMountPath") from None
+    state["drive"] = path
+    return ""
+
+
+def cmd_logout(state: dict[str, Any], options: dict[str, Any]) -> str:
+    if options.get("--wipe"):
+        raise UsageError("--wipe is never supported by the fake")
+    require_login(state)
+    state["account"] = None
+    state["drive"] = ""
+    if options.get("--unlink"):
+        state["unlinked"] = True
+        for tresor in tresors(state):
+            tresor["syncPath"] = None
+        state["activeFiles"] = []
+    return ""
+
+
+def cmd_login(state: dict[str, Any], options: dict[str, Any]) -> str:
+    require_daemon(state)
+    if state.get("account"):
+        raise CliError("CLIAlreadyLoggedIn")
+    login = state.get("login") or {}
+    if options.get("--sso") or options.get("--sso-force"):
+        account = login.get("ssoAccount") or "user@example.com"
+    else:
+        email = options.get("--email", "")
+        if not email:
+            raise UsageError("login needs --email or --sso")
+        if options.get("--password-on-stdin"):
+            password = sys.stdin.readline().rstrip("\n")
+        else:
+            password = options.get("--password", "")
+        if not password:
+            raise CliError("CLIBadPasswordOrEmail")
+        if "email" in login and email != login["email"]:
+            raise CliError("CLIBadPasswordOrEmail")
+        if "password" in login and password != login["password"]:
+            raise CliError("CLIBadPasswordOrEmail")
+        if login.get("totp"):
+            code = options.get("--totp")
+            if code is None:
+                # Like the real CLI, ask for the code (prompt text assumed).
+                sys.stderr.write("Two-factor authentication code: ")
+                sys.stderr.flush()
+                code = sys.stdin.readline().rstrip("\n")
+            if code != login["totp"]:
+                raise CliError("CLIInvalidTwoFactor")
+        account = email
+    state["account"] = account
+    state["unlinked"] = False
+    if not state.get("restriction"):
+        state["restriction"] = "Normal"
+    return ""
+
+
+def cmd_logging(state: dict[str, Any], options: dict[str, Any]) -> str:
+    if not options.get("--status"):
+        raise UsageError("only `logging --status` is supported")
+    require_daemon(state)
+    logging = state.get("logging") or {}
+    return (
+        f"Send logs to server:\t{yes_no(logging.get('sendLogs'))}\n"
+        f"Collect usage metrics:\t{yes_no(logging.get('collectMetrics'))}\n"
+    )
+
+
+def cmd_proxy(state: dict[str, Any], options: dict[str, Any]) -> str:
+    if not options.get("--status"):
+        raise UsageError("only `proxy --status` is supported")
+    require_daemon(state)
+    proxy = state.get("proxy") or {}
+    return (
+        f"Use system proxy:\t{yes_no(proxy.get('useSystemProxy', True))}\n"
+        f"Type:\t{dash(proxy.get('type'))}\n"
+        f"Host:\t{dash(proxy.get('host'))}\n"
+        f"Port:\t{dash(proxy.get('port'))}\n"
+        f"Username:\t{dash(proxy.get('username'))}\n"
+        f"Is password set:\t{yes_no(proxy.get('passwordSet'))}\n"
+    )
+
+
+HANDLERS = {
+    "status": cmd_status,
+    "tresors": cmd_tresors,
+    "transfers": cmd_transfers,
+    "start": cmd_start,
+    "stop": cmd_stop,
+    "sync": cmd_sync,
+    "drive": cmd_drive,
+    "logout": cmd_logout,
+    "login": cmd_login,
+    "logging": cmd_logging,
+    "proxy": cmd_proxy,
+}
+READ_ONLY = {"status", "tresors", "transfers", "logging", "proxy"}
+
+
+# -------------------------------------------------------------------- main
+
+def log_call(log_path: str, argv: list[str]) -> None:
+    record = json.dumps({"argv": argv, "ts": time.time(), "pid": os.getpid()}, ensure_ascii=False)
+    with open_nofollow(log_path, "call log", "a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        handle.write(record + "\n")
+
+
+def delay_for(state_path: Path, words: list[str]) -> dict[str, Any]:
+    """The most specific matching delay as {"seconds", "after", "ignoreTerm"}.
+
+    Read without the lock; the state file is replaced atomically.
+    """
+    try:
+        with open(state_path, encoding="utf-8") as handle:
+            delays = json.load(handle).get("delays") or {}
+    except (OSError, ValueError, AttributeError):
+        return {"seconds": 0.0, "after": False, "ignoreTerm": False}  # Store reports it.
+    key = best_rule(delays, words)
+    value = delays[key] if key is not None else 0
+    if not isinstance(value, dict):
+        value = {"seconds": value}
+    return {
+        "seconds": float(value.get("seconds", 0)),
+        "after": bool(value.get("after", False)),
+        "ignoreTerm": bool(value.get("ignoreTerm", False)),
+    }
+
+
+def take_failure(state: dict[str, Any], words: list[str]) -> dict[str, Any] | None:
+    failures = state.get("failures") or {}
+    key = best_rule(failures, words)
+    if key is None:
+        return None
+    failure = dict(failures[key])
+    times = failure.get("times")
+    if isinstance(times, int):
+        if times <= 1:
+            del failures[key]
+        else:
+            failures[key]["times"] = times - 1
+    return failure
+
+
+def run(argv: list[str]) -> int:
+    global SANDBOX_ROOT
+    SANDBOX_ROOT = sandbox_root()
+    state_env = os.environ.get("FAKE_TRESORIT_STATE", "")
+    if not state_env:
+        raise SandboxError("FAKE_TRESORIT_STATE is not set")
+    state_path = Path(guard(state_env, "state file"))
+    log_env = os.environ.get("FAKE_TRESORIT_LOG", "")
+    if log_env:
+        log_call(guard(log_env, "call log"), argv)
+    try:
+        command, options, words = parse_args(argv)
+    except UsageError as error:
+        sys.stderr.write(f"fake tresorit-cli: {error}\n")
+        return 2
+    if options.get("help") or not command:
+        # The real CLI prints its help and exits 1.
+        sys.stdout.write("fake tresorit-cli (tests only)\n")
+        return 1
+
+    delay = delay_for(state_path, words)
+    if delay["ignoreTerm"]:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    if delay["seconds"] > 0 and not delay["after"]:
+        time.sleep(delay["seconds"])
+
+    store = Store(state_path)
+    stdout, stderr, exit_code = "", "", 0
+    try:
+        failure = take_failure(store.data, words)
+        if failure is not None:
+            store.dirty = True
+            code = str(failure.get("code", "CLICantSyncTresor"))
+            description = failure.get("description")
+            stdout = failure.get("stdout")
+            if stdout is None:
+                stdout = error_text(code, description if description is not None else DESCRIPTIONS.get(code, code))
+                default_exit = 1
+            else:
+                default_exit = 0 if "code" not in failure else 1
+            stderr = str(failure.get("stderr", ""))
+            exit_code = int(failure.get("exit", default_exit))
+        else:
+            try:
+                stdout = HANDLERS[command](store.data, options)
+                if command not in READ_ONLY:
+                    store.dirty = True
+            except CliError as error:
+                stdout = error_text(error.code, error.description)
+                exit_code = error.exit_code
+            except UsageError as error:
+                stderr = f"fake tresorit-cli: {error}\n"
+                exit_code = 2
+        if exit_code == 0 or failure is not None:
+            store.save()
+    finally:
+        store.close()
+
+    sys.stdout.write(stdout)
+    sys.stdout.flush()
+    sys.stderr.write(stderr)
+    sys.stderr.flush()
+    if delay["seconds"] > 0 and delay["after"]:
+        time.sleep(delay["seconds"])
+    return exit_code
+
+
+def main(argv: list[str]) -> int:
+    try:
+        return run(argv)
+    except SandboxError as error:
+        sys.stdout.flush()
+        sys.stderr.write(f"fake tresorit-cli: REFUSED: {error}\n")
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

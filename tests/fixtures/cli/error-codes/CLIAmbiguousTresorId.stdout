@@ -1,0 +1,3 @@
+Error code:	CLIAmbiguousTresorId
+Description:	More than one Tresor matches the given name; use the id shown by the tresors command
+Trace:	-

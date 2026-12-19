@@ -1,0 +1,61 @@
+{
+  "running": true,
+  "account": "user@example.com",
+  "restriction": "Normal",
+  "drive": "",
+  "tresors": [
+    {
+      "name": "<img src=x>",
+      "syncPath": "/home/u/Tresorit/<img src=x>",
+      "owner": "user@example.com",
+      "transfer": {
+        "status": "syncing",
+        "filesLeft": 1,
+        "errors": 0
+      }
+    },
+    {
+      "name": "<b>Bold</b>",
+      "syncPath": null,
+      "owner": "owner1@example.com"
+    },
+    {
+      "name": "Tom & Jerry's \"Files\"",
+      "syncPath": "/home/u/Tresorit/Tom & Jerry's \"Files\"",
+      "owner": "user@example.com",
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      }
+    },
+    {
+      "name": "<a href=\"https://example.com\">link</a>",
+      "syncPath": null,
+      "owner": "owner2@example.com"
+    }
+  ],
+  "activeFiles": [
+    {
+      "tresor": "<img src=x>",
+      "file": "<i>italic</i>.txt",
+      "status": "uploading",
+      "progress": "50%"
+    }
+  ],
+  "logging": {
+    "sendLogs": true,
+    "collectMetrics": true
+  },
+  "proxy": {
+    "useSystemProxy": true,
+    "type": "",
+    "host": "",
+    "port": "",
+    "username": "",
+    "passwordSet": null
+  },
+  "login": {},
+  "failures": {},
+  "delays": {}
+}

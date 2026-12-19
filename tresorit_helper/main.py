@@ -72,7 +72,7 @@ __all__ = [
 
 # Modules (relative to this package) that register commands when imported.
 # Later tasks append theirs, e.g. ".snapshot", ".actions_sync".
-COMMAND_MODULES: tuple[str, ...] = ()
+COMMAND_MODULES: tuple[str, ...] = (".snapshot",)
 
 DEFAULT_SYNC_FOLDER = "Tresorit"
 DEFAULT_RECENT_LIMIT = 25  # contracts §7 `recentFilesLimit`

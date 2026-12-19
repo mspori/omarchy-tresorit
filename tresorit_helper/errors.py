@@ -132,6 +132,10 @@ PLUGIN_ERRORS: dict[str, tuple[str, str]] = dict([
     ),
     # Account and daemon state.
     _plugin("daemonStopped", "Tresorit is paused. Resume it and try again."),
+    _plugin(
+        "daemonUnreachable",
+        "Tresorit isn't responding. Open the Tresorit app, or try again in a moment.",
+    ),
     _plugin("signedOut", "You're signed out of Tresorit. Sign in and try again."),
     _plugin(
         "accountChanged",

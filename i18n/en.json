@@ -56,6 +56,7 @@
   "error.plugin.alreadySynced": "This tresor is already syncing.",
   "error.plugin.cliNotRunnable": "Tresorit couldn't be opened. Reinstall Tresorit and try again.",
   "error.plugin.daemonStopped": "Tresorit is paused. Resume it and try again.",
+  "error.plugin.daemonUnreachable": "Tresorit isn't responding. Open the Tresorit app, or try again in a moment.",
   "error.plugin.indeterminate": "Tresorit didn't answer in time. Check whether the change went through before you try again.",
   "error.plugin.notInstalled": "Tresorit isn't installed. Install Tresorit and try again.",
   "error.plugin.notSynced": "This tresor isn't syncing. Sync it first, then try again.",

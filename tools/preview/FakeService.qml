@@ -35,6 +35,7 @@ QtObject {
   property real progress: -1
   property var activeFiles: []
   property var recentFiles: []
+  // the recent scan stopped at a limit (contracts §5 truncated)
   property bool recentTruncated: false
   property var drive: ({ mounted: false, path: "", pending: false })
   property bool busy: false
@@ -176,6 +177,7 @@ QtObject {
       tresors = []
       activeFiles = []
       recentFiles = []
+      recentTruncated = false
       _recomputePhase()
     }
   }

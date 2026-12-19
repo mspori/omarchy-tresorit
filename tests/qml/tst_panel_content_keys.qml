@@ -117,11 +117,12 @@ TestCase {
   }
 
   function test_activity_files_section() {
-    var c = make({ recentFiles: [{ key: "k1", name: "a.txt" }, { key: "k2", name: "b.txt" }] })
+    var c = make({ recentFiles: [{ key: "k1", name: "a.txt", path: "/home/u/Tresorit/Documents/a.txt" },
+      { key: "k2", name: "b.txt", path: "/home/u/Tresorit/Documents/b.txt" }] })
     c.initialTab = "activity"
     c.showCursorAt({ section: "tabs", id: "tabs" })
     c.handleMove(0, 2)
-    Assert.equal(at(c), "files:k2:main")
+    Assert.equal(at(c), "files:recent:k2:main")
     c.handleReturn(); c.handleActivate(0)
     Assert.equal(c.service.calls[0].name, "openFile")
     Assert.equal(c.service.calls[0].args[0].key, "k2")

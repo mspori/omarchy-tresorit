@@ -84,7 +84,21 @@
 
   "action.cancel": "Cancel",
 
+  "activity.syncingNow": "SYNCING NOW",
+  "activity.recent": "RECENT",
+  "activity.nothingSyncing": "Nothing is syncing",
+  "activity.noRecent": "No recent changes in synced tresors",
+  "activity.truncated": "Showing the newest files found so far",
+  "activity.uploading": "uploading",
+  "activity.downloading": "downloading",
+  "activity.transferring": "syncing",
+  "activity.percent": "%1 %",
+  "activity.metaTwo": "%1 · %2",
+  "activity.metaThree": "%1 · %2 · %3",
+  "activity.showInFiles": "Show in folder",
+
   "time.justNow": "Just now",
+  "time.justNowInline": "just now",
   "time.minutesAgo": { "one": "%1 min ago", "other": "%1 min ago" },
   "time.hoursAgo": { "one": "%1 h ago", "other": "%1 h ago" },
   "time.daysAgo": { "one": "%1 day ago", "other": "%1 days ago" },

@@ -453,4 +453,66 @@ assert.equal(Model.breakable(""), "")
   assert.ok(m.message.split(/[\s\u200B]/).every((w) => w.length <= 25), "every unbroken piece is short")
 }
 
+// ---------------------------------------------------------------------------
+// Activity tab rows (contracts §5)
+
+{
+  const up = { key: "k", tresorName: "Documents", fileName: "Reports/2026/q4.pdf", status: "uploading",
+    progress: 0.429, localPath: "/home/u/Tresorit/Documents/Reports/2026/q4.pdf", canOpen: true }
+  assert.equal(Model.activityFileName(up, true), "q4.pdf", "active fileName is a path inside the tresor")
+  assert.equal(Model.activeFileMeta(up), "Documents · uploading · 42 %")
+  assert.equal(Model.activeFileMeta(Object.assign({}, up, { progress: 0.999 })), "Documents · uploading · 99 %", "floored")
+  assert.equal(Model.activeFileMeta(Object.assign({}, up, { status: "downloading", progress: null })), "Documents · downloading")
+  assert.equal(Model.activeFileMeta(Object.assign({}, up, { status: "indexing", progress: 1 })), "Documents · syncing · 100 %")
+  assert.equal(Model.activeFileMeta(Object.assign({}, up, { status: "constructor" })), "Documents · syncing · 42 %")
+  assert.equal(Model.activeFileMeta(Object.assign({}, up, { tresorName: "" })), "uploading · 42 %")
+  assert.equal(Model.activityCanOpen(up, true), true)
+  assert.equal(Model.activityCanOpen(Object.assign({}, up, { canOpen: false }), true), false)
+  assert.equal(Model.activityCanOpen(Object.assign({}, up, { localPath: "" }), true), false, "nothing to open")
+  // Show acts on the same file as open (Service._filePath): canOpen true and
+  // an absolute path.
+  assert.equal(Model.activityCanShow(up, true), true)
+  assert.equal(Model.activityCanShow(Object.assign({}, up, { canOpen: false }), true), false)
+  assert.equal(Model.activityCanShow(Object.assign({}, up, { canOpen: "true" }), true), false)
+  assert.equal(Model.activityCanShow(Object.assign({}, up, { localPath: "" }), true), false)
+  assert.equal(Model.activityCanOpen(Object.assign({}, up, { localPath: "Reports/q4.pdf" }), true), false, "relative path")
+  assert.equal(Model.activityFilePath(Object.assign({}, up, { canOpen: false }), true), "")
+
+  for (const [p, expected] of [[0.5, 0.5], [null, -1], [undefined, -1], ["", -1], ["x", -1], [true, -1], [-1, 0], [2, 1], ["0.25", 0.25]]) {
+    assert.equal(Model.activityProgress({ progress: p }), expected, "progress " + String(p))
+  }
+  assert.equal(Model.activityProgress(null), -1)
+
+  // Every key is a plain string entry; the count goes through fmt.
+  const r = recorder()
+  Model.activeFileMeta(up, r.tr, r.fmt)
+  for (const c of r.calls) assert.equal(typeof en[c[1]], "string", c.join(" "))
+  assert.deepEqual(r.calls.map((c) => c[1]), ["activity.uploading", "activity.percent", "activity.metaThree"])
+  assert.equal(Model.activeFileMeta(up, (key, english) => english, (v) => "<" + v + ">"), "Documents · uploading · <42> %")
+}
+{
+  const file = { key: "k", tresorName: "Documents", name: "report.pdf", folder: "Reports/2026",
+    path: "/home/u/Tresorit/Documents/Reports/2026/report.pdf", modifiedTs: 1, sizeBytes: 1 }
+  assert.equal(Model.activityFileName(file, false), "report.pdf")
+  assert.equal(Model.activityFileName({ name: "<b>x</b>.txt" }, false), "<b>x</b>.txt", "a name is shown as it is")
+  assert.equal(Model.activityFileName({ path: "/a/b/c.txt" }, false), "c.txt")
+  assert.equal(Model.recentFileMeta(file, "5 min ago"), "Documents · Reports/2026 · 5 min ago")
+  assert.equal(Model.recentFileMeta(Object.assign({}, file, { folder: "" }), "5 min ago"), "Documents · 5 min ago")
+  assert.equal(Model.recentFileMeta(Object.assign({}, file, { folder: "/" }), "5 min ago"), "Documents · 5 min ago")
+  const long = Model.recentFileMeta(Object.assign({}, file, { folder: "a/".repeat(40) + "end" }), "now")
+  assert.ok(long.endsWith("/end · now") && long.includes("…"), long)
+  assert.equal(Model.activityCanOpen(file, false), true)
+  assert.equal(Model.activityCanOpen(Object.assign({}, file, { path: "" }), false), false)
+  assert.equal(Model.activityCanOpen(Object.assign({}, file, { path: "Reports/report.pdf" }), false), false, "relative path")
+  assert.equal(Model.activityCanShow(file, false), true)
+  assert.equal(Model.activityCanShow(Object.assign({}, file, { path: "" }), false), false)
+  assert.equal(Model.recentFileMeta(null, ""), "")
+}
+{
+  assert.deepEqual(Model.activityIds([{ key: "a" }, { key: "b" }, { key: "a" }, {}, null], "active"),
+    ["active:a", "active:b", "active:a#2", "active:#3", "active:#4"])
+  assert.deepEqual(Model.activityIds([{ key: "a" }], "recent"), ["recent:a"])
+  assert.deepEqual(Model.activityIds(undefined, "recent"), [])
+}
+
 console.log("test_model_display: ok")

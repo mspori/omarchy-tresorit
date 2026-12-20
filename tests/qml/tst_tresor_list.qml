@@ -3,9 +3,9 @@ import qs.Commons
 import "Assert.js" as Assert
 
 // ui/TresorList.qml and ui/TresorRow.qml against the FakeService: groups and
-// headers, what a click, the switch, the ⋯ button, Enter and Space call, a
-// row keeping its delegate when it moves from AVAILABLE to SYNCED, the empty
-// state, and names shown literally.
+// headers, what a click, the switch, the row icon (T62), Enter, Space and the
+// C/F keys call, asking where to sync, a row keeping its delegate when it
+// moves from AVAILABLE to SYNCED, the empty state, and names shown literally.
 TestCase {
   id: root
 
@@ -15,7 +15,8 @@ TestCase {
   QtObject {
     id: host
     property var log: []
-    function setExpanded(id) { log = log.concat(["setExpanded(" + id + ")"]) }
+    function askWhereToSync(id) { log = log.concat(["askWhereToSync(" + id + ")"]) }
+    function pickFolder(id) { log = log.concat(["pickFolder(" + id + ")"]) }
     function pointAt(section, id, part) { log = log.concat(["pointAt(" + section + "," + id + "," + part + ")"]) }
     function hoverAt(item, mouse, section, id, part) { log = log.concat(["hoverAt(" + section + "," + id + "," + part + ")"]) }
   }
@@ -44,10 +45,9 @@ TestCase {
       synced("Photos"),
       available("Archive"),
       synced("Documents"),
-      // Not syncing, but its last folder is still there. Like every
-      // available row, a click or Enter opens its action strip, as ⋯ does,
-      // and never the old folder.
-      available("Old", { linkedPath: "/home/u/Work/Old", linkedPathUsable: true, usesDefaultPath: false })
+      // Not syncing, but its last folder is still there: a click opens it,
+      // the switch syncs back to it in one click, its icon forgets it.
+      available("Old", { linkedPath: "/home/u/Work/Old", linkedPathUsable: true, usesDefaultPath: false, canForget: true })
     ]
   }
 
@@ -99,7 +99,7 @@ TestCase {
     Assert.deepEqual(list.rows.map(function(r) { return r.id }), ["Documents", "Photos", "Archive", "Old"])
     Assert.equal(list.syncedCount, 2)
     Assert.deepEqual(list.cursorItems.map(function(i) { return i.id + ":" + i.parts.join("/") }),
-      ["Documents:main/actions/switch", "Photos:main/actions/switch", "Archive:main/actions/switch", "Old:main/actions/switch"])
+      ["Documents:main/change/switch", "Photos:main/change/switch", "Archive:main/switch", "Old:main/forget/switch"])
     var docsHeader = find(entry(list, "Documents"), "tresorSectionHeader")
     var archiveHeader = find(entry(list, "Archive"), "tresorSectionHeader")
     Assert.ok(docsHeader.visible && docsHeader.text === "SYNCED", "SYNCED above the first synced row")
@@ -135,65 +135,110 @@ TestCase {
     Assert.equal(find(rowOf(list, "Photos"), "tresorRowMeta").text, "Stopping sync…")
   }
 
-  function test_click_switch_and_actions() {
+  function test_click_switch_and_icon() {
     var list = make()
     rowOf(list, "Documents").mainClicked()
-    rowOf(list, "Archive").mainClicked()
-    rowOf(list, "Old").mainClicked()
+    rowOf(list, "Archive").mainClicked()   // not on this device: nothing to open
+    rowOf(list, "Old").mainClicked()       // the remembered folder is still there
     find(rowOf(list, "Photos"), "tresorRowSwitch").toggled()
-    find(rowOf(list, "Old"), "tresorRowSwitch").toggled()
-    // Available rows: a click expands (with or without an old folder), it
-    // never syncs or opens; only the switch syncs.
-    Assert.deepEqual(calls(list), ["openTresor(Documents)", "disableSync(Photos)", "enableSync(Old)"])
-    Assert.deepEqual(host.log, ["setExpanded(Archive)", "setExpanded(Old)"], "available rows expand on click")
+    find(rowOf(list, "Old"), "tresorRowSwitch").toggled()      // one click back to its folder
+    find(rowOf(list, "Archive"), "tresorRowSwitch").toggled()  // asks where first
+    Assert.deepEqual(calls(list), ["openTresor(Documents)", "openTresor(Old)", "disableSync(Photos)", "enableSync(Old)"])
+    Assert.deepEqual(host.log, ["askWhereToSync(Archive)"])
+    // Photos is stopping and Old starting: their icons stay, disabled.
+    var stopping = find(rowOf(list, "Photos"), "tresorRowIcon")
+    var starting = find(rowOf(list, "Old"), "tresorRowIcon")
+    Assert.ok(stopping.visible && stopping.action === "change", "stopping keeps Change folder")
+    Assert.ok(starting.visible && starting.action === "forget", "starting keeps Forget folder")
+    Assert.equal(stopping.tooltipText, "Change folder: Stopping sync…")
+    Assert.equal(starting.tooltipText, "Forget folder: Starting sync…")
+    stopping.clicked()
+    starting.clicked()
+    Assert.deepEqual(host.log, ["askWhereToSync(Archive)"], "nothing more")
+    Assert.deepEqual(list.cursorItems.filter(function(i) { return i.id === "Photos" })[0].parts,
+      ["main", "change", "switch"], "the cursor keeps its part")
+    list.service.tresors = fixture()
     host.log = []
-    find(rowOf(list, "Documents"), "tresorRowActions").clicked()
-    Assert.deepEqual(host.log, ["setExpanded(Documents)"])
-    list.expandedTresorId = "Documents"
-    Assert.ok(rowOf(list, "Documents").current, "the expanded row is marked")
-    find(rowOf(list, "Documents"), "tresorRowActions").clicked()
-    Assert.deepEqual(host.log, ["setExpanded(Documents)", "setExpanded()"], "a second click closes it")
+    list.service.calls = []
+    find(rowOf(list, "Documents"), "tresorRowIcon").clicked()
+    find(rowOf(list, "Old"), "tresorRowIcon").clicked()
+    Assert.deepEqual(host.log, ["pickFolder(Documents)"], "change folder: the chooser")
+    Assert.deepEqual(calls(list), ["forgetFolder(Old)"], "forget folder: asks through the service")
   }
 
-  function test_enter_and_space() {
+  // Which icon each kind of row shows, and its tooltip with the key.
+  function test_icons_by_state() {
+    var list = make()
+    var docs = find(rowOf(list, "Documents"), "tresorRowIcon")
+    var old = find(rowOf(list, "Old"), "tresorRowIcon")
+    Assert.ok(docs.visible && docs.action === "change")
+    Assert.equal(docs.tooltipText, "Change folder (C)")
+    Assert.ok(old.visible && old.action === "forget")
+    Assert.equal(old.tooltipText, "Forget folder (F)")
+    Assert.ok(!find(rowOf(list, "Archive"), "tresorRowIcon").visible, "not on this device: only the switch")
+    // At least as large a target as the built-in row buttons.
+    Assert.ok(docs.width >= Style.space(22) && docs.height >= Style.space(22))
+    // A remembered folder that is gone: clicking the name does nothing.
+    list.service.tresors = [available("Gone", { linkedPath: "/home/u/Gone", linkedPathUsable: false, canForget: true })]
+    list.service.calls = []
+    rowOf(list, "Gone").mainClicked()
+    Assert.deepEqual(calls(list), [])
+    Assert.equal(find(rowOf(list, "Gone"), "tresorRowIcon").action, "forget", "still forgettable")
+  }
+
+  // A disabled icon says why, in the switch's words, and does nothing.
+  function test_disabled_icon_says_why() {
+    var list = make({ running: false })
+    var icon = find(rowOf(list, "Documents"), "tresorRowIcon")
+    Assert.equal(icon.tooltipText, "Change folder: Tresorit is paused")
+    icon.clicked()
+    Assert.deepEqual(host.log, [], "no chooser while paused")
+    Assert.equal(find(rowOf(list, "Old"), "tresorRowIcon").tooltipText, "Forget folder (F)", "forgetting needs no daemon")
+    list.service.running = true
+    list.service.tresors = [synced("Documents", { canForget: true })]
+    list.service.disableSync("Documents")  // pending: the row moves to AVAILABLE
+    list.service.calls = []
+    var busy = find(rowOf(list, "Documents"), "tresorRowIcon")
+    Assert.equal(busy.action, "change", "the icon it had, until the stop lands")
+    Assert.equal(busy.tooltipText, "Change folder: Stopping sync…", "what is under way")
+    busy.clicked()
+    Assert.deepEqual(calls(list), [], "nothing while pending")
+  }
+
+  function test_enter_space_and_keys() {
     var list = make()
     var enter = { toggle: false, modifiers: 0 }
     var space = { toggle: true, modifiers: 0 }
     list.activate({ section: "rows", id: "Documents", part: "main" }, enter)
-    list.activate({ section: "rows", id: "Archive", part: "main" }, enter)
-    list.activate({ section: "rows", id: "Photos", part: "main" }, space)       // Space anywhere flips the switch
-    list.activate({ section: "rows", id: "Documents", part: "switch" }, enter)  // Enter on the switch too
+    list.activate({ section: "rows", id: "Archive", part: "main" }, enter)     // nothing to open
+    list.activate({ section: "rows", id: "Photos", part: "main" }, space)      // Space anywhere flips the switch
+    list.activate({ section: "rows", id: "Documents", part: "switch" }, enter) // Enter on the switch too
+    list.activate({ section: "rows", id: "Old", part: "forget" }, enter)       // Enter on the icon presses it
     list.activate({ section: "rows", id: "Gone", part: "main" }, enter)
-    Assert.deepEqual(calls(list), ["openTresor(Documents)", "disableSync(Photos)", "disableSync(Documents)"])
-    Assert.deepEqual(host.log, ["setExpanded(Archive)"], "Enter on an available row expands it")
-    host.log = []
-    list.activate({ section: "rows", id: "Old", part: "actions" }, enter)
-    Assert.deepEqual(host.log, ["setExpanded(Old)"])
-    // Enter on the main part of available rows, with or without an old
-    // folder (usable or not): the same host call as ⋯ (open, then close),
-    // never openTresor or enableSync.
-    host.log = []
-    list.service.tresors = fixture().concat([available("Missing", { linkedPath: "/home/u/Missing", linkedPathUsable: false })])
-    list.service.calls = []
-    list.activate({ section: "rows", id: "Old", part: "main" }, enter)
-    list.expandedTresorId = "Old"
-    list.activate({ section: "rows", id: "Old", part: "main" }, enter)
-    list.expandedTresorId = ""
-    list.activate({ section: "rows", id: "Missing", part: "main" }, enter)
-    list.activate({ section: "rows", id: "Archive", part: "main" }, enter)
-    Assert.deepEqual(host.log, ["setExpanded(Old)", "setExpanded()", "setExpanded(Missing)", "setExpanded(Archive)"])
-    Assert.deepEqual(calls(list), [], "no openTresor, no enableSync")
-    // Space on an available row is the one-action way to sync it.
+    Assert.deepEqual(calls(list), ["openTresor(Documents)", "disableSync(Photos)", "disableSync(Documents)", "forgetFolder(Old)"])
+    Assert.deepEqual(host.log, [])
+    // Space on a tresor that isn't on this device asks where.
     list.activate({ section: "rows", id: "Archive", part: "main" }, space)
-    Assert.deepEqual(calls(list), ["enableSync(Archive)"])
+    Assert.deepEqual(host.log, ["askWhereToSync(Archive)"])
+    // C and F act on the row's own icon only.
+    list.service.tresors = fixture()
+    host.log = []
+    list.service.calls = []
+    Assert.ok(list.keyAction("Documents", "change"))
+    Assert.ok(!list.keyAction("Documents", "forget"), "a synced row has nothing to forget")
+    Assert.ok(!list.keyAction("Archive", "change"), "nothing on a tresor not on this device")
+    Assert.ok(list.keyAction("Old", "forget"))
+    Assert.deepEqual(host.log, ["pickFolder(Documents)"])
+    Assert.deepEqual(calls(list), ["forgetFolder(Old)"])
   }
 
   function test_switch_ignored_when_unusable() {
     var list = make({ running: false })
     find(rowOf(list, "Photos"), "tresorRowSwitch").toggled()
-    rowOf(list, "Archive").mainClicked()
+    find(rowOf(list, "Archive"), "tresorRowSwitch").toggled()
     list.activate({ section: "rows", id: "Archive", part: "switch" }, { toggle: true })
     Assert.deepEqual(calls(list), [], "nothing while Tresorit is paused")
+    Assert.deepEqual(host.log, [], "no question while paused")
     Assert.equal(find(rowOf(list, "Photos"), "tresorRowSwitch").opacity, 0.5, "drawn as unusable")
 
     list.service.running = true
@@ -212,9 +257,9 @@ TestCase {
     Assert.equal(rowOf(list, "Photos").switchTip, "Tresorit is paused")
     Assert.equal(rowOf(list, "Archive").switchTip, "Tresorit is paused")
     list.service.running = true
-    Assert.equal(rowOf(list, "Photos").switchTip, "Stop syncing")
-    Assert.equal(rowOf(list, "Archive").switchTip, "Sync to /home/u/Tresorit/Archive")
-    Assert.equal(rowOf(list, "Old").switchTip, "Sync to /home/u/Work/Old", "the remembered folder")
+    Assert.equal(rowOf(list, "Photos").switchTip, "Stop syncing (Space)")
+    Assert.equal(rowOf(list, "Archive").switchTip, "Sync to this device (Space)", "the dialog asks where")
+    Assert.equal(rowOf(list, "Old").switchTip, "Sync to /home/u/Work/Old (Space)", "the remembered folder")
     list.service.tresors = [synced("Locked", { canDisable: false }), available("NoRights", { canEnable: false, canDisable: false }),
       available("Busy", { pending: "enabling" })]
     Assert.equal(rowOf(list, "Locked").switchTip, "Can't change this tresor right now")
@@ -222,23 +267,29 @@ TestCase {
     Assert.equal(rowOf(list, "Busy").switchTip, "Starting sync…", "busy: what is under way")
   }
 
-  // The main hit box covers the glyph and text only, also mirrored.
-  function test_main_area_only_covers_text() {
+  // The main hit box covers the glyph and text only; name, icon and
+  // switch keep their order, mirrored as a whole in a right-to-left layout.
+  function test_main_area_and_order() {
     var list = make()
     var row = rowOf(list, "Documents")
     var area = find(row, "tresorRowMainArea")
-    var actions = find(row, "tresorRowActions")
+    var icon = find(row, "tresorRowIcon")
+    var sw = find(row, "tresorRowSwitch")
     var a = area.mapToItem(row, 0, 0)
-    var b = actions.mapToItem(row, 0, 0)
-    Assert.ok(a.x + area.width <= b.x, "ends before ⋯ (left to right)")
+    var b = icon.mapToItem(row, 0, 0)
+    var c = sw.mapToItem(row, 0, 0)
+    Assert.ok(a.x + area.width <= b.x, "name, then icon (left to right)")
+    Assert.ok(b.x + icon.width <= c.x, "icon, then switch")
     Assert.ok(a.x > 0, "starts at the text, not the row edge")
     Assert.ok(a.y <= 0 && a.y + area.height >= row.height, "full row height")
     list.LayoutMirroring.enabled = true
     list.LayoutMirroring.childrenInherit = true
     list.cursorTarget("Documents")
     a = area.mapToItem(row, 0, 0)
-    b = actions.mapToItem(row, 0, 0)
-    Assert.ok(b.x + actions.width <= a.x, "starts after ⋯ (right to left)")
+    b = icon.mapToItem(row, 0, 0)
+    c = sw.mapToItem(row, 0, 0)
+    Assert.ok(b.x + icon.width <= a.x, "icon before the name (right to left)")
+    Assert.ok(c.x + sw.width <= b.x, "switch at the far (left) edge")
     Assert.ok(a.x + area.width < row.width, "stops before the row edge")
   }
 
@@ -321,6 +372,15 @@ TestCase {
     list.service.tresors = [available("Archive")]
     Assert.ok(!empty.visible)
     Assert.ok(find(entry(list, "Archive"), "tresorSectionHeader").text === "AVAILABLE", "only AVAILABLE when nothing syncs")
+  }
+
+  // A folder path with "%1"/"%2" in it is shown as it is in the tooltip,
+  // and a line break in a name doesn't break the row.
+  function test_placeholders_and_line_breaks() {
+    var list = make({ tresors: [available("Old", { linkedPath: "/home/u/%2 and %1", linkedPathUsable: true }),
+      available("Two", { name: "Q1\nReports" })] })
+    Assert.equal(rowOf(list, "Old").switchTip, "Sync to /home/u/%2 and %1 (Space)")
+    Assert.equal(find(rowOf(list, "Two"), "tresorRowName").text, "Q1 Reports")
   }
 
   function test_markup_names_are_literal() {

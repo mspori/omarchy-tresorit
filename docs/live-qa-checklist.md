@@ -52,7 +52,7 @@ missing). So at install time v2 imports that re-created file and retires it.
 | # | Do | Should happen | Result |
 |---|---|---|---|
 | 1.1 | Open the panel. | Under SYNCED: every tresor that was syncing in v1, each with its folder and "Up to date" (or its progress). | |
-| 1.2 | Look at tresors under AVAILABLE that v1 had synced before. | Their line says "Not syncing · `<old folder>`", and the ⋯ menu offers "Sync to `<old folder>`" first. The default location isn't offered first. | |
+| 1.2 | Look at tresors under AVAILABLE that v1 had synced before. | Their line says "Not syncing · `<old folder>`", with a "Forget folder" icon. The switch's tooltip says "Sync to `<old folder>` (Space)": turning it on goes back there with no dialog. | |
 | 1.3 | `ls -la ~/.local/state/omarchy/mspori.tresorit/` | `state.json` is there, and there is a NEW `sync-paths.json.migrated-<stamp>` from install time. That is normal: v2 imported the file v1 re-created and kept it as a backup. What matters is 1.1 and 1.2: tresors that were syncing still sync, and remembered folders are still offered. | |
 
 ## 2. Bar icon and pause/resume
@@ -74,7 +74,9 @@ Create the test tresor in the Tresorit app first and put 3–5 small files in it
 | # | Do | Should happen | Result |
 |---|---|---|---|
 | 3.1 | Make sure `~/Tresorit/<name>` doesn't exist yet. Open the panel and press **R**. | The test tresor shows under AVAILABLE, "Not on this device". | |
-| 3.2 | Turn on the test tresor's switch. | One click and no dialog. "~/Tresorit/`<name>` · Starting sync…", then it moves to SYNCED with "~/Tresorit/`<name>`". | |
+| 3.2 | Turn on the test tresor's switch. | A dialog "Where should `<name>` sync?" shows the default folder in full (`/home/…/Tresorit/<name>`) and three buttons stacked one per line: "Use default" (on top, selected), "Choose a folder…", "Cancel". A double click on the switch doesn't close it again. | |
+| 3.2a | Press "Cancel" (or Esc). Turn the switch on again and choose "Use default". | Cancel changes nothing and the focus is back on the row. "Use default": "~/Tresorit/`<name>` · Starting sync…", then it moves to SYNCED with "~/Tresorit/`<name>`". | |
+| 3.2b | Look at the rows. | A synced row has a "Change folder" icon between its name and switch (tooltip "Change folder (C)"). A tresor that isn't on this device has only its switch. | |
 | 3.3 | Watch the header and the bar while it downloads. | "Syncing N files" with a progress bar, which disappears when done. The bar icon shows the animated arrows. Tooltip "Tresorit: syncing". | |
 | 3.4 | Open the Activity tab while it downloads. | Under SYNCING NOW: the files, each with "downloading" and a percent or size. | |
 | 3.5 | When done, look at the Activity tab again. | "Nothing is syncing". Under RECENT: the test files, newest first, with the tresor name and a time. | |
@@ -86,7 +88,7 @@ Create the test tresor in the Tresorit app first and put 3–5 small files in it
 | # | Do | Should happen | Result |
 |---|---|---|---|
 | 4.1 | Click the synced test tresor's row. | Its folder opens in the default file manager. | |
-| 4.2 | ⋯ on the synced test tresor. | The strip offers "Open folder" (it opens the folder) and no "Show in Files". | |
+| 4.2 | Click the name of a tresor that isn't on this device. | Nothing happens (no folder opens, nothing starts syncing). | |
 | 4.3 | Activity tab → click a recent file. | The file opens in its default app. | |
 | 4.4 | Activity tab → "Show in folder" on a recent file. | Folio opens on the file's folder. | |
 | 4.5 | Footer → "Open Tresorit". | The Tresorit app opens. | |
@@ -102,29 +104,33 @@ tresor (`<name2>`), or skip and do 8.4 instead.
 | 5.2 | Press "Cancel". | Nothing changes. `<name2>` stays under AVAILABLE. `note.txt` is still there. | |
 | 5.3 | Turn it on again and press "Sync here". | It syncs into `~/Tresorit/<name2>`. `note.txt` is uploaded and shows in the Tresorit app. | |
 
-## 6. Change location and use default
+## 6. Change folder
 
 | # | Do | Should happen | Result |
 |---|---|---|---|
-| 6.1 | `mkdir ~/qa-custom-folder`. Test tresor ⋯ → "Change location…" | A Zenity folder chooser titled "Choose the folder for `<name>`'s files". | |
-| 6.2 | Pick `~/qa-custom-folder`. | Dialog "Move the sync folder?". | |
+| 6.1 | `mkdir ~/qa-custom-folder`. Click the test tresor's "Change folder" icon. | The panel closes and a Zenity folder chooser titled "Choose the folder for `<name>`'s files" opens. | |
+| 6.2 | Pick `~/qa-custom-folder`. | The panel reopens with the dialog "Move the sync folder?". | |
 | 6.3 | Press "Move". | "~/qa-custom-folder · Moving…", then the row shows `~/qa-custom-folder`. The files appear there. The old `~/Tresorit/<name>` is still on disk with its files. | |
-| 6.4 | ⋯ → "Use default location". | The move dialog again, naming `~/Tresorit/<name>`. Press "Move". The row shows `~/Tresorit/<name>` again. | |
-| 6.5 | Open "Change location…" and close Zenity without picking. | Nothing changes and no error appears. | |
+| 6.4 | Move it back: "Change folder" again and pick `~/Tresorit/<name>`. Press "Move". | The row shows `~/Tresorit/<name>` again. (There is no separate "Use default location" any more.) | |
+| 6.5 | Open "Change folder" and close Zenity without picking. | Nothing changes and no error appears. The focus is back on the icon. | |
+| 6.6 | Pause Tresorit (header switch) and hover the "Change folder" icon. | It is dimmed, does nothing when clicked, and its tooltip says "Change folder: Tresorit is paused". Resume afterwards. | |
 
 ## 7. Keyboard, Tab, Esc, IPC
 
 | # | Do | Should happen | Result |
 |---|---|---|---|
-| 7.1 | Open the panel and use only the keyboard: ↓/↑ (or j/k), ←/→. | A visible focus moves through the header switch, tabs, every row, the row actions and the footer. Nothing is skipped and nothing is a dead end. | |
-| 7.2 | On the test tresor's row press **M** (or **.**). Press it again. | Its actions expand, then collapse. | |
-| 7.3 | Press **Enter** on a synced row. Then press it on an available row. | The synced row opens its folder. The available row only expands its actions and never opens a folder. | |
-| 7.4 | Press **Space** on the test tresor's row, then Space again. | Sync stops ("Syncing stopped. Your files stay on this device"), then starts again with no dialog. | |
+| 7.1 | Open the panel and use only the keyboard: ↓/↑ (or j/k), ←/→ (or h/l). | A visible focus moves through the header switch, tabs, every row, each row's icon and switch, and the footer. Nothing is skipped and nothing is a dead end. | |
+| 7.2 | After the first key press, look at the bottom of the list. | A quiet line lists the keys for the focused item, e.g. "Space stop syncing · Enter open · C change folder · R refresh". Nothing else moves when it appears. Moving the mouse over the panel hides it. | |
+| 7.3 | Press **Enter** on a synced row. Then press it on a tresor that isn't on this device. | The synced row opens its folder. The other does nothing. | |
+| 7.4 | Press **Space** on the test tresor's row, then Space again. | Sync stops ("Syncing stopped. Your files stay on this device"), then starts again with no dialog (its folder is remembered). | |
+| 7.4a | Press **Space** on a tresor that isn't on this device, then **Esc**. | The "Where should … sync?" dialog opens; Space doesn't answer it, Esc closes it and the focus is back on the row. | |
+| 7.4b | On the synced test tresor press **C**; close Zenity. On a "Not syncing · …" row press **F**, then Esc. | C opens the folder chooser; F opens the forget confirmation. **M** and **.** do nothing. | |
 | 7.5 | Press **R**. | The panel refreshes without flicker. | |
 | 7.6 | Move the focus to the Activity tab and press Enter. Then go back to Tresors. | The tabs switch. The focus stays somewhere sensible. | |
 | 7.7 | Press **Tab**. | The shell switches to the next panel, as in other Omarchy panels. | |
-| 7.8 | Expand a row's actions and press **Esc**, then Esc again. | The first Esc collapses the actions. The second closes the panel. | |
-| 7.9 | Open a confirmation dialog (e.g. Change location → pick a folder) and press Esc. | Only the dialog closes. Nothing changes. | |
+| 7.8 | Press **Esc**. | The panel closes. | |
+| 7.9 | Open a confirmation dialog (e.g. Change folder → pick a folder) and press Esc. | Only the dialog closes. Nothing changes. | |
+| 7.9a | Scroll a long tresor list with the keyboard. | A fade about one row tall shows at an edge whenever there is more past it; the focused row is never under the fade. | |
 | 7.10 | `omarchy-shell mspori.tresorit status` | One line matching the header, e.g. "Up to date". | |
 | 7.11 | `omarchy-shell mspori.tresorit statusJson` | JSON with `phase`, `status`, `totals` and `tresors`. No email address, no owners. | |
 | 7.12 | `omarchy-shell mspori.tresorit toggle`, twice. | The panel opens, then closes. | |
@@ -137,9 +143,9 @@ first; stopping sync (8.1) doesn't. None of them deletes files.
 | # | Do | Should happen | Result |
 |---|---|---|---|
 | 8.1 | Test tresor: turn its switch off ("Stop syncing"). | No dialog. It moves to AVAILABLE with "Not syncing · ~/Tresorit/`<name>`". The files stay on disk. | |
-| 8.2 | ⋯ → "Forget folder". | Dialog "Forget this tresor's folder?" saying no files are deleted. "Cancel" changes nothing. | |
+| 8.2 | The row's "Forget folder" icon (tooltip "Forget folder (F)"). | Dialog "Forget this tresor's folder?" saying no files are deleted. "Cancel" changes nothing. | |
 | 8.3 | Do it again and press "Forget". | The row says "Not on this device". `~/Tresorit/<name>` and its files are still on disk. | |
-| 8.4 | (Merge test if 5 was skipped.) Turn the test tresor on again. | Dialog "Sync into a folder that isn't empty?" because `~/Tresorit/<name>` still has files. "Sync here" syncs into it. | |
+| 8.4 | (Merge test if 5 was skipped.) Turn the test tresor on again and choose "Use default". | Dialog "Sync into a folder that isn't empty?" because `~/Tresorit/<name>` still has files. "Sync here" syncs into it. | |
 | 8.5 | Notification: only if you know a safe way to make one file fail to sync. | A desktop notification "Tresorit can't sync 1 file". Clicking it opens the panel. The bar icon shows `!`. Otherwise mark **not tested**. | |
 | 8.6 | Sign out: footer → "Sign out" → confirm. | "Signing out…", then the "Sign in to start syncing" card. The icon shows a lock. Tooltip "Tresorit: signed out". Files stay on disk. | |
 | 8.7 | Sign back in: "Sign in with email" (or SSO). | A terminal titled "Tresorit Login" opens. After signing in, the panel shows your tresors again and the synced ones are still synced. | |

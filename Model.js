@@ -696,6 +696,18 @@ function rowSwitch(row, running) {
   }
 }
 
+// Why the row's switch can't be used now: "" (it can), "pending" (an
+// action on the row is under way: the row says which), "paused" (the
+// daemon is stopped) or "cantChange" (not allowed for this tresor). The
+// view turns it into the switch's tooltip, and the same reasons explain a
+// disabled row icon (rowIcon).
+function rowSwitchReason(row, running) {
+  var r = row || {}
+  if (rowPending(r) !== "") return "pending"
+  if (running !== true) return "paused"
+  return rowSwitch(r, running).enabled ? "" : "cantChange"
+}
+
 // The folder enabling a tresor syncs to (contracts §9, enableSync() with no
 // path): its remembered folder while that is still there, else the default.
 function rowTargetFolder(row) {
@@ -722,39 +734,71 @@ function pickerStartFolder(row, syncRoot, home) {
   return ""
 }
 
-// The action strip of an expanded tresor row (T41): action ids in the order
-// shown, only those that apply.
-//   sync     enableSync(id): the remembered or default folder; first, so
-//            syncing an available tresor stays one step away
-//   syncDefault  enableSync(id, defaultPath): when the remembered folder is
-//            somewhere other than the default location
-//   custom   pick a folder, then enableSync(id, path)
-//   open     openTresor(id)          synced, or a remembered folder still there
-//   change   pick a folder, then moveSync(id, path)   canMove
-//   default  useDefaultLocation(id)  synced outside the default location
-//   forget   forgetFolder(id)        canForget
-// Changes that need the daemon are left out while it is stopped, and every
-// change while an action on the row is under way.
-function tresorActions(row, running) {
+// A name on one line: line breaks (and other line separators) become a
+// space, so a name can't break a title or a row across lines.
+function oneLine(value) {
+  return text(value).replace(/[\r\n\u000B\u000C\u0085\u2028\u2029]+/g, " ")
+}
+
+// What a tresor row is, as drawn (T62):
+//   "synced"      syncing, or about to (enabling, moving)
+//   "remembered"  not syncing, but its last folder is remembered
+//                 ("Not syncing · <folder>", or the folder is gone)
+//   "available"   not on this device
+function rowKind(row) {
   var r = row || {}
-  var out = []
-  var idle = rowPending(r) === ""
-  var canChange = running === true && idle
-  var synced = r.synced === true
-  var usableLinked = !synced && text(r.linkedPath) !== "" && r.linkedPathUsable === true
-  if (!synced && canChange && r.canEnable === true) {
-    var target = rowTargetFolder(r)
-    if (target !== "") out.push("sync")
-    if (text(r.defaultPath) !== "" && target !== text(r.defaultPath)) out.push("syncDefault")
-    out.push("custom")
+  if (rowShowsSynced(r)) return "synced"
+  return text(r.linkedPath) !== "" ? "remembered" : "available"
+}
+
+// Whether the row's folder can be opened: the folder it syncs to, or a
+// remembered folder that is still there. Never a folder that would only
+// exist once syncing starts.
+function rowOpenable(row) {
+  var r = row || {}
+  if (r.synced === true) return text(r.syncPath) !== "" || text(r.linkedPath) !== ""
+  return text(r.linkedPath) !== "" && r.linkedPathUsable === true
+}
+
+// Whether turning the row's switch on asks where to sync first (T62): a
+// tresor with no remembered folder that is still there would land in the
+// default location, so the user picks between it and a folder of their own.
+// A remembered folder still there syncs in one click.
+function rowAsksWhere(row) {
+  var r = row || {}
+  if (r.synced === true) return false
+  return !(text(r.linkedPath) !== "" && r.linkedPathUsable === true)
+}
+
+// Why a row's icon can't be used now, in the switch's terms: "" (it can),
+// "pending" (an action on the row is under way) or "paused" (it needs the
+// daemon, which is stopped).
+function rowBlockReason(row, running, needsDaemon) {
+  if (rowPending(row) !== "") return "pending"
+  return needsDaemon && running !== true ? "paused" : ""
+}
+
+// The row's icon button (T62), between the name and the switch:
+//   { action, enabled, reason }
+// action is "change" (a synced row that may move: pick a folder, then
+// moveSync), "forget" (a remembered folder that may be forgotten) or ""
+// (none: an available row, or no rights). Changing needs the daemon;
+// forgetting doesn't. It follows what the row is now, not where a pending
+// action takes it: while any action on the row runs (starting, stopping,
+// moving, forgetting) the icon stays, disabled, with reason "pending", so it
+// doesn't vanish under the pointer or the cursor.
+function rowIcon(row, running) {
+  var r = row || {}
+  var kind = r.synced === true ? "synced" : (text(r.linkedPath) !== "" ? "remembered" : "available")
+  if (kind === "synced" && r.canMove === true) {
+    var why = rowBlockReason(r, running, true)
+    return { action: "change", enabled: why === "", reason: why }
   }
-  if (synced || usableLinked) out.push("open")
-  if (synced && canChange && r.canMove === true) {
-    out.push("change")
-    if (r.usesDefaultPath === false && text(r.defaultPath) !== "") out.push("default")
+  if (kind === "remembered" && r.canForget === true) {
+    var reason = rowBlockReason(r, running, false)
+    return { action: "forget", enabled: reason === "", reason: reason }
   }
-  if (idle && r.canForget === true) out.push("forget")
-  return out
+  return { action: "", enabled: false, reason: "" }
 }
 
 // ---------------------------------------------------------------------------
@@ -997,9 +1041,15 @@ if (typeof module !== "undefined") {
     tresorGroups: tresorGroups,
     tresorMeta: tresorMeta,
     rowSwitch: rowSwitch,
+    rowSwitchReason: rowSwitchReason,
     rowTargetFolder: rowTargetFolder,
     pickerStartFolder: pickerStartFolder,
-    tresorActions: tresorActions,
+    rowKind: rowKind,
+    oneLine: oneLine,
+    fillPlaceholders: fillPlaceholders,
+    rowOpenable: rowOpenable,
+    rowAsksWhere: rowAsksWhere,
+    rowIcon: rowIcon,
     confirmationText: confirmationText,
     confirmName: confirmName,
     breakable: breakable,

@@ -3,8 +3,9 @@ import "Assert.js" as Assert
 
 // ui/PanelContent.qml driven through the key API Panel.qml's PanelKeyCatcher
 // forwards to: the cursor walks the slots, keeps its tresor when the list
-// reorders, Space and Enter do different things, Esc collapses before it
-// closes, and the confirmation dialog takes the keys while it's open.
+// reorders, Space and Enter do different things, one letter key per plugin
+// action (C, F, R), the "where should it sync" and confirmation dialogs take
+// the keys while open, and the key hint line (T62).
 TestCase {
   id: root
 
@@ -30,6 +31,10 @@ TestCase {
         transfer: { status: "idle", filesLeft: 0, errors: 0 } },
       { id: "Archive", name: "Archive", synced: false, pending: "", canEnable: true, defaultPath: "/home/u/Tresorit/Archive" }
     ]
+  }
+
+  function canMove(list) {
+    return list.map(function(r) { return r.synced ? Object.assign({}, r, { canMove: true }) : r })
   }
 
   function make(serviceProps, parentItem) {
@@ -93,40 +98,183 @@ TestCase {
     Assert.equal(at(c), "rows:Archive:main")
   }
 
-  function test_space_toggles_enter_opens() {
+  function test_space_toggles_enter_opens(done) {
     var c = make()
     c.showCursorAt({ section: "rows", id: "Documents" })
     c.handleReturn(); c.handleActivate(0)  // Enter
     c.handleActivate(0)                    // Space
     c.showCursorAt({ section: "rows", id: "Archive" })
-    c.handleReturn(); c.handleActivate(0)  // Enter on an available row expands it
-    Assert.equal(c.expandedTresorId, "Archive")
-    Assert.equal(at(c), "rows:Archive:sync", "the cursor moves onto the strip's first action (T41)")
-    c.handleActivate(0)                    // Space runs it: syncs
-    Assert.deepEqual(names(c), ["openTresor(Documents)", "disableSync(Documents)", "enableSync(Archive)"])
+    c.handleReturn(); c.handleActivate(0)  // Enter on a tresor not on this device: nothing to open
+    Assert.ok(!c.dialogOpen)
+    Assert.deepEqual(names(c), ["openTresor(Documents)", "disableSync(Documents)"])
+    c.handleActivate(0)                    // Space: asks where first
+    Assert.ok(c.dialogOpen && c.askWhere.opened, "where should it sync")
+    Assert.equal(c.askWhere.selectedIndex, 2, "starts on Use default")
+    c.handleReturn(); c.handleActivate(0)  // an Enter straight after the Space that opened it
+    Assert.ok(c.askWhere.opened, "a key right after opening doesn't choose")
+    delay(c.activationGuardMs + 100, done, function() {
+      c.handleReturn(); c.handleActivate(0)
+      Assert.ok(!c.dialogOpen)
+      Assert.deepEqual(names(c), ["openTresor(Documents)", "disableSync(Documents)", "enableSync(Archive)"],
+        "Use default: enableSync with no folder")
+      done()
+    })
   }
 
-  // Enter on an available tresor expands its actions (like ⋯), also when
-  // its old folder is still there: it never opens that folder or syncs by
-  // itself. Since T41 the cursor moves onto the strip's first action ("Sync
-  // to <old folder>"), so a second Enter syncs; Esc closes the strip and
-  // puts the cursor on ⋯.
-  function test_enter_on_available_with_old_folder_expands() {
+  // A remembered folder that is still there: Enter opens it, F forgets it.
+  function test_remembered_row() {
     var c = make({ tresors: rows().concat([{ id: "Old", name: "Old", synced: false, pending: "", canEnable: true,
-      linkedPath: "/home/u/Work/Old", linkedPathUsable: true }]) })
+      canForget: true, linkedPath: "/home/u/Work/Old", linkedPathUsable: true }]) })
     c.showCursorAt({ section: "rows", id: "Old" })
     c.handleReturn(); c.handleActivate(0)
-    Assert.equal(c.expandedTresorId, "Old")
-    Assert.equal(at(c), "rows:Old:sync")
-    Assert.deepEqual(names(c), [], "no openTresor, no enableSync")
+    c.handleText("f", 0)
+    Assert.deepEqual(names(c), ["openTresor(Old)", "forgetFolder(Old)"])
+    Assert.ok(c.dialogOpen && c.dialog.opened, "forgetting asks first")
     c.handleClose()
-    Assert.equal(c.expandedTresorId, "")
-    Assert.equal(at(c), "rows:Old:actions")
-    c.handleReturn(); c.handleActivate(0)  // Enter on ⋯ opens it again
-    Assert.equal(at(c), "rows:Old:sync")
+    // Space syncing back in one click: tst_tresor_list (test_click_switch_and_icon).
+  }
+
+  // The where dialog: arrows move, Space never chooses, Esc cancels and the
+  // cursor stays on the row; "Choose a folder…" asks for the chooser.
+  function test_where_dialog_keys() {
+    var c = make()
+    var picks = []
+    c.pickFolderRequested.connect(function(id) { picks.push(id) })
+    c.showCursorAt({ section: "rows", id: "Archive", part: "switch" })
+    Assert.ok(c.askWhereToSync("Archive"))
+    Assert.equal(c.askWhere.title, "Where should Archive sync?")
+    Assert.equal(c.askWhere.detail.replace(/\u200B/g, ""), "Default folder: /home/u/Tresorit/Archive", "the default in full")
+    c.handleMove(0, -1)
+    Assert.equal(c.askWhere.selectedIndex, 2, "stops at the top")
+    c.handleMove(0, 1)
+    Assert.equal(c.askWhere.selectedIndex, 1, "down to Choose a folder…")
+    c.handleMove(1, 0)
+    Assert.equal(c.askWhere.selectedIndex, 0, "Right goes down too")
+    c.handleMove(0, 1)
+    Assert.equal(c.askWhere.selectedIndex, 0, "stops at the bottom")
+    c.handleMove(-1, 0)
+    Assert.equal(c.askWhere.selectedIndex, 1)
+    c.handleActivate(0)  // Space
+    Assert.ok(c.askWhere.opened, "Space doesn't choose")
+    c.handleMove(0, 1)
+    Assert.equal(at(c), "rows:Archive:switch", "the cursor doesn't move under the dialog")
+    c.handleClose()
+    Assert.ok(!c.dialogOpen, "Esc cancels")
+    Assert.deepEqual(names(c), [])
+    Assert.equal(at(c), "rows:Archive:switch")
+    Assert.ok(c.askWhereToSync("Archive"))
+    c.askWhere.selectedIndex = 1
     c.handleReturn(); c.handleActivate(0)
-    Assert.deepEqual(names(c), ["enableSync(Old)"])
-    Assert.equal(c.expandedTresorId, "")
+    Assert.deepEqual(picks, ["Archive"], "Choose a folder… opens the chooser")
+    Assert.deepEqual(names(c), [], "nothing synced yet")
+    // Refused for rows it doesn't apply to.
+    Assert.ok(!c.askWhereToSync("Documents"), "synced")
+    Assert.ok(!c.askWhereToSync("Nope"))
+    c.service.running = false
+    Assert.ok(!c.askWhereToSync("Archive"), "paused")
+  }
+
+  // Raw keys (handleKey) while the dialog has the focus: a held Enter can't
+  // choose, Space is swallowed, Esc cancels.
+  function test_where_dialog_raw_keys() {
+    var c = make()
+    Assert.ok(c.askWhereToSync("Archive"))
+    c._repeatBlocked = true  // as after the key press that opened it
+    Assert.ok(c.handleKey({ key: Qt.Key_Return, text: "\r", isAutoRepeat: true, modifiers: 0 }))
+    Assert.ok(c.askWhere.opened, "a held Enter doesn't choose")
+    Assert.ok(c.handleKey({ key: Qt.Key_Space, text: " ", isAutoRepeat: false, modifiers: 0 }))
+    Assert.ok(c.askWhere.opened)
+    Assert.ok(c.handleKey({ key: Qt.Key_Down, text: "", isAutoRepeat: false, modifiers: 0 }))
+    Assert.equal(c.askWhere.selectedIndex, 1)
+    Assert.ok(c.handleKey({ key: Qt.Key_Escape, text: "", isAutoRepeat: false, modifiers: 0 }))
+    Assert.ok(!c.askWhere.opened)
+    Assert.deepEqual(names(c), [])
+  }
+
+  // The three buttons are always stacked, "Use default" on top, inside the
+  // card: at the real panel width (370), wide and narrow.
+  function test_where_dialog_stacked() {
+    var c = make()
+    var widths = [370, 700, 260]
+    for (var i = 0; i < widths.length; i++) {
+      c.width = widths[i]
+      Assert.ok(c.askWhereToSync("Archive"))
+      find(c.askWhere, "syncChoiceButtons").forceLayout()
+      var card = find(c.askWhere, "syncChoiceCard")
+      var top = find(c.askWhere, "syncChoiceButton2")
+      var mid = find(c.askWhere, "syncChoiceButton1")
+      var cancel = find(c.askWhere, "syncChoiceButton0")
+      var a = top.mapToItem(card, 0, 0)
+      var b = mid.mapToItem(card, 0, 0)
+      var d = cancel.mapToItem(card, 0, 0)
+      Assert.ok(a.y < b.y && b.y < d.y, widths[i] + ": Use default, Choose a folder…, Cancel, top to bottom")
+      Assert.ok(Math.abs(a.x - d.x) < 0.5 && Math.abs(top.width - cancel.width) < 0.5, widths[i] + ": one column")
+      Assert.ok(d.y + cancel.height <= card.height, widths[i] + ": inside the card")
+      Assert.ok(c.implicitHeight >= card.height, "the panel is tall enough for it")
+      c.handleClose()
+    }
+  }
+
+  // No default folder: only "Choose a folder…" (selected) and "Cancel",
+  // with a line that says so.
+  function test_where_dialog_without_default() {
+    var c = make({ tresors: rows().map(function(r) { return r.id === "Archive" ? Object.assign({}, r, { defaultPath: "" }) : r }) })
+    Assert.ok(c.askWhereToSync("Archive"))
+    Assert.ok(!c.askWhere.hasDefault)
+    Assert.equal(c.askWhere.detail, "There's no default folder. Choose one.")
+    Assert.equal(find(c.askWhere, "syncChoiceButton2"), null, "no Use default button")
+    Assert.equal(c.askWhere.selectedIndex, 1, "Choose a folder… selected")
+    c.handleMove(0, -1)
+    Assert.equal(c.askWhere.selectedIndex, 1, "nothing above it")
+    c.askWhere.useDefault()  // even if something asked for it
+    Assert.deepEqual(names(c), [], "nothing synced to an empty path")
+  }
+
+  // Clicks right after opening don't count (the second click of a double
+  // click on the switch), and a resting pointer doesn't change the choice.
+  function test_where_dialog_pointer(done) {
+    var c = make()
+    Assert.ok(c.askWhereToSync("Archive"))
+    Assert.ok(c.askWhere.clickGuarded)
+    var cancel = find(c.askWhere, "syncChoiceButton0")
+    var mouse = null
+    for (var i = 0; i < cancel.children.length; i++) if (cancel.children[i] instanceof MouseArea) mouse = cancel.children[i]
+    mouse.clicked(null)
+    Assert.ok(c.askWhere.opened, "a click straight after opening is ignored")
+    // A pointer resting where Cancel appeared: one sample, no movement.
+    c.askWhere.pointerOver(0, mouse, { x: 10, y: 10 })
+    Assert.equal(c.askWhere.selectedIndex, 2, "still Use default")
+    c.askWhere.pointerOver(0, mouse, { x: 14, y: 10 })
+    Assert.equal(c.askWhere.selectedIndex, 0, "real movement selects")
+    delay(c.activationGuardMs + 100, done, function() {
+      mouse.clicked(null)
+      Assert.ok(!c.askWhere.opened, "a later click counts")
+      Assert.deepEqual(names(c), [])
+      done()
+    })
+  }
+
+  // A line break in a name doesn't break the dialog's title.
+  function test_where_dialog_one_line_name() {
+    var c = make({ tresors: rows().map(function(r) { return r.id === "Archive" ? Object.assign({}, r, { name: "Q1\nReports" }) : r }) })
+    Assert.ok(c.askWhereToSync("Archive"))
+    Assert.equal(c.askWhere.title, "Where should Q1 Reports sync?")
+  }
+
+  // The dialog follows its tresor, and gives way to a confirmation.
+  function test_where_dialog_closes_when_row_changes() {
+    var c = make()
+    Assert.ok(c.askWhereToSync("Archive"))
+    c.service.tresors = rows().map(function(r) { return r.id === "Archive" ? Object.assign({}, r, { synced: true }) : r })
+    Assert.ok(!c.askWhere.opened, "started syncing elsewhere")
+    c.service.tresors = rows()
+    Assert.ok(c.askWhereToSync("Archive"))
+    c.selectTab("activity")
+    Assert.ok(!c.askWhere.opened, "list not shown")
+    c.selectTab("tresors")
+    Assert.ok(c.askWhereToSync("Archive"))
+    c.service.forgetFolder("Photos")
+    Assert.ok(!c.askWhere.opened && c.dialog.opened, "one dialog at a time")
   }
 
   function test_tabs_and_right_to_left() {
@@ -156,20 +304,45 @@ TestCase {
     Assert.equal(c.service.calls[0].args[0].key, "k2")
   }
 
-  function test_escape_collapses_then_closes() {
-    var c = make()
+  // Esc closes; one letter per plugin action: R refreshes, C changes a
+  // synced row's folder, F forgets a remembered one; the old . and M do
+  // nothing.
+  function test_escape_and_letter_keys() {
+    var c = make({ tresors: canMove(rows()) })
     var closed = 0
+    var picks = []
     c.closeRequested.connect(function() { closed++ })
+    c.pickFolderRequested.connect(function(id) { picks.push(id) })
     c.showCursorAt({ section: "rows", id: "Photos" })
     c.handleText(".", 0)
-    Assert.equal(c.expandedTresorId, "Photos")
-    c.handleClose()
-    Assert.equal(c.expandedTresorId, "")
-    Assert.equal(closed, 0)
-    c.handleClose()
-    Assert.equal(closed, 1)
+    c.handleText("m", 0)
+    c.handleText("M", 0)
+    c.handleText("f", 0)  // nothing to forget on a synced row
+    Assert.deepEqual(names(c), [])
+    Assert.deepEqual(picks, [])
+    c.handleText("C", 0)
+    Assert.deepEqual(picks, ["Photos"])
+    c.showCursorAt({ section: "rows", id: "Archive" })
+    c.handleText("c", 0)
+    Assert.deepEqual(picks, ["Photos"], "no folder to change on a tresor not on this device")
+    c.showCursorAt({ section: "footer", id: "account" })
+    c.handleText("c", 0)
+    Assert.deepEqual(picks, ["Photos"], "only on rows")
     c.handleText("R", 0)
     Assert.deepEqual(names(c), ["refresh()"])
+    // With Ctrl, Alt or Super held the letters are someone else's; Shift is fine.
+    c.showCursorAt({ section: "rows", id: "Photos" })
+    c.handleText("c", Qt.ControlModifier)
+    c.handleText("c", Qt.AltModifier)
+    c.handleText("r", Qt.AltModifier)
+    c.handleText("r", Qt.MetaModifier)
+    c.handleKey({ key: Qt.Key_C, text: "c", isAutoRepeat: false, modifiers: Qt.ControlModifier })
+    Assert.deepEqual(picks, ["Photos"], "no chooser from Ctrl/Alt+C")
+    Assert.deepEqual(names(c), ["refresh()"], "no refresh from Alt/Super+R")
+    c.handleText("C", Qt.ShiftModifier)
+    Assert.deepEqual(picks, ["Photos", "Photos"])
+    c.handleClose()
+    Assert.equal(closed, 1)
   }
 
   function test_dialog_takes_keys_first() {
@@ -292,21 +465,62 @@ TestCase {
     Assert.deepEqual(names(c), ["forgetFolder(Photos)", "confirmPending()"])
   }
 
-  function test_expanded_row_cleared_when_not_shown() {
-    var c = make()
-    c.showCursorAt({ section: "rows", id: "Photos" })
-    c.handleText(".", 0)
-    Assert.equal(c.expandedTresorId, "Photos")
-    c.selectTab("activity")
-    Assert.equal(c.expandedTresorId, "", "tab switch collapses")
-    c.selectTab("tresors")
-    c.setExpanded("Photos")
-    c.service.tresors = rows().filter(function(r) { return r.id !== "Photos" })
-    Assert.equal(c.expandedTresorId, "", "tresor gone collapses")
-    var closed = 0
-    c.closeRequested.connect(function() { closed++ })
+  // The hint line: hidden until a key is pressed in the panel, lists what
+  // applies to the focused item, hides again on mouse use and under a dialog.
+  function test_key_hint_line() {
+    var c = make({ tresors: canMove(rows()) })
+    var line = find(c, "keyHintLine")
+    Assert.ok(line, "hint line")
+    Assert.ok(!line.visible && c.shownKeyHints.length === 0, "hidden before any key")
+    c.showCursorAt({ section: "rows", id: "Documents" })
+    Assert.equal(c.shownKeyHints.length, 0, "a placed cursor alone doesn't show it")
+    c.handleMove(0, 0)
+    Assert.ok(c.keyboardMode)
+    Assert.equal(line.text, "Space stop syncing · Enter open · C change folder · R refresh")
+    c.handleMove(1, 0)  // onto the icon: Enter presses it, C already says so
+    Assert.equal(line.text, "Space stop syncing · C change folder · R refresh")
+    c.showCursorAt({ section: "rows", id: "Archive" })
+    Assert.equal(line.text, "Space sync · R refresh")
+    c.showCursorAt({ section: "tabs", id: "tabs" })
+    Assert.equal(line.text, "Enter select · R refresh")
+    c.showCursorAt({ section: "rows", id: "Archive" })
+    c.handleActivate(0)  // Space: the dialog covers the panel
+    Assert.equal(c.shownKeyHints.length, 0, "hidden under a dialog")
     c.handleClose()
-    Assert.equal(closed, 1, "Esc closes straight away")
+    c.pointAt("rows", "Photos", "main")
+    Assert.ok(!c.keyboardMode, "mouse use hides it")
+    Assert.equal(c.shownKeyHints.length, 0)
+    c.handleMove(0, 0)
+    Assert.ok(c.keyboardMode)
+    c.pointerPressed()  // what the press watcher calls on a click without movement
+    Assert.ok(!c.keyboardMode, "a click hides it too")
+    Assert.ok(find(c, "pointerPressWatch"), "the press watcher is there")
+    // Never more than one line: narrow panels drop the least important.
+    c.handleMove(0, 0)
+    c.showCursorAt({ section: "rows", id: "Documents", part: "main" })
+    c.width = 150
+    Assert.ok(c.shownKeyHints.length < 4, "dropped some: " + line.text)
+    Assert.equal(c.shownKeyHints[0].key, "Space", "Space stays first")
+    Assert.ok(line.text.indexOf("refresh") < 0, "refresh goes first")
+    c.reset()
+    Assert.ok(!c.keyboardMode, "reset on open")
+  }
+
+  // The lane under the list is reserved: the hint line appearing moves
+  // nothing.
+  function test_key_hint_line_no_layout_jump() {
+    var c = make({ tresors: canMove(rows()) })
+    var h = c.implicitHeight
+    var flickH = c.panelFlick.height
+    c.showCursorAt({ section: "rows", id: "Documents" })
+    c.handleMove(0, 0)
+    Assert.ok(c.shownKeyHints.length > 0)
+    Assert.equal(c.implicitHeight, h)
+    Assert.equal(c.panelFlick.height, flickH)
+    var line = find(c, "keyHintLine")
+    var lineTop = line.mapToItem(c, 0, 0).y
+    var flickBottom = c.panelFlick.mapToItem(c, 0, 0).y + c.panelFlick.height
+    Assert.ok(lineTop >= flickBottom - 0.5, "under the list, not over it")
   }
 
   function test_dialog_returns_focus_to_key_target() {
@@ -318,6 +532,17 @@ TestCase {
     Assert.ok(!catcher.focus)
     c.service.cancelPending()
     Assert.ok(catcher.focus, "focus handed back to the catcher")
+  }
+
+  function find(item, name) {
+    if (!item) return null
+    if (item.objectName === name) return item
+    var kids = item.children || []
+    for (var i = 0; i < kids.length; i++) {
+      var hit = find(kids[i], name)
+      if (hit) return hit
+    }
+    return null
   }
 
   function body(c) {
@@ -427,25 +652,6 @@ TestCase {
         waitFor(function() { return cursorInView(c) }, done)
       })
     })
-  }
-
-  // An id given at creation, before the tresor list loads, is kept.
-  function test_expanded_id_kept_until_list_loads() {
-    var sc = Qt.createComponent("../../tools/preview/FakeService.qml")
-    var service = sc.createObject(root)
-    service.hasSnapshot = false
-    service.phase = ""
-    var cc = Qt.createComponent("../../ui/PanelContent.qml")
-    var c = cc.createObject(root, { service: service, width: 380, expandedTresorId: "Photos" })
-    made.push(c, service)
-    Assert.equal(c.expandedTresorId, "Photos", "kept while loading")
-    service.tresors = rows()
-    service.hasSnapshot = true
-    service.phase = "idle"
-    Assert.equal(c.expandedTresorId, "Photos", "kept once the list shows it")
-    var d = cc.createObject(root, { service: c.service, width: 380, expandedTresorId: "Nope" })
-    made.push(d)
-    Assert.equal(d.expandedTresorId, "", "an id the shown list doesn't have is dropped")
   }
 
   function test_slots_per_phase() {

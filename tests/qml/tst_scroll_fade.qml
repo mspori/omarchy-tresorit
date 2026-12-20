@@ -5,7 +5,9 @@ import "Assert.js" as Assert
 // ui/PanelContent.qml's edge fades (handoff T59): a list that scrolls shows
 // a soft fade at each edge with more rows past it, on both tabs. The fades
 // follow the cursor's scrolling, take no input, and appear at once with
-// reduced motion.
+// reduced motion. They are about a row tall (T62), so some fade shows even
+// when the edge falls in the gap between two rows, and the cursor keeps the
+// focused row clear of them.
 TestCase {
   id: root
 
@@ -105,7 +107,7 @@ TestCase {
     waitFor(function() { return shown(fadeBelow(c)) }, done, function() {
       Assert.equal(fadeAbove(c).children.length, 0, "top fade has no children (no MouseArea)")
       Assert.equal(fadeBelow(c).children.length, 0, "bottom fade has no children (no MouseArea)")
-      Assert.ok(fadeBelow(c).height < c.panelFlick.height / 4, "a thin band")
+      Assert.ok(fadeBelow(c).height <= c.panelFlick.height / 3 + 0.5, "at most a third of the list")
       // The row under the bottom fade still answers a click.
       var flick = c.panelFlick
       var body = flick.contentItem.children[0].item
@@ -114,6 +116,32 @@ TestCase {
       Assert.ok(hit !== null && hit !== fadeBelow(c), "the list is what lies under the fade")
       Assert.ok(body, "list loaded")
       done()
+    })
+  }
+
+  // About one row tall: wherever the edge falls, part of a row lies under
+  // the fade's denser half. The focused row at an edge stays out of it.
+  function test_fade_about_a_row_and_cursor_clear(done) {
+    var c = make({ tresors: many(15) })
+    waitFor(function() { return shown(fadeBelow(c)) }, done, function() {
+      var flick = c.panelFlick
+      var body = flick.contentItem.children[0].item
+      var first = body.cursorTarget("T01")
+      var second = body.cursorTarget("T02")
+      var rowH = first.height
+      var gap = second.y - (first.y + first.height)
+      Assert.ok(c.scrollFadeHeight >= rowH * 0.75, "about a row: fade " + c.scrollFadeHeight + ", row " + rowH)
+      Assert.ok(c.scrollFadeHeight * 0.35 > gap, "the dense part is wider than the gap between rows")
+      c.showCursorAt({ section: "rows", id: "T07" })
+      c.handleMove(0, 1)
+      c.handleMove(0, 1)
+      waitFor(function() { return flick.contentY > 0 }, done, function() {
+        var item = body.cursorTarget(c.cursor.id)
+        var bottom = item.mapToItem(flick.contentItem, 0, 0).y + item.height
+        Assert.ok(bottom <= flick.contentY + flick.height - c.scrollFadeHeight + 0.5,
+          "the focused row is above the bottom fade")
+        done()
+      })
     })
   }
 

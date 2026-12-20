@@ -364,38 +364,69 @@ assert.deepEqual(sw(synced("D", { canDisable: false }), true), { visible: true, 
 assert.equal(sw(row("A", { canEnable: false, canDisable: true }), true).enabled, false)
 assert.equal(sw(row("A"), "yes").enabled, false)
 assert.deepEqual(sw(undefined, true), { visible: false, checked: false, enabled: false, busy: false })
+// Why it can't be used.
+assert.equal(Model.rowSwitchReason(synced("D"), true), "")
+assert.equal(Model.rowSwitchReason(synced("D"), false), "paused")
+assert.equal(Model.rowSwitchReason(row("A", { pending: "enabling" }), true), "pending")
+assert.equal(Model.rowSwitchReason(synced("D", { canDisable: false }), true), "cantChange")
 
 // ---------------------------------------------------------------------------
-// tresorActions
+// Row kinds, the row icon (T62), opening and asking where to sync
 
 {
-  const acts = Model.tresorActions
-  const linked = { linkedPath: "/home/u/Work/Old", linkedPathUsable: true, usesDefaultPath: false }
-  // Synced at the default location: no "use default". No "Show in Files"
-  // (T59): it opened the same as "Open folder".
-  assert.deepEqual(acts(synced("D", { canMove: true }), true), ["open", "change"])
-  // Synced to a custom folder.
-  assert.deepEqual(acts(synced("D", { canMove: true, usesDefaultPath: false }), true), ["open", "change", "default"])
-  assert.deepEqual(acts(synced("D", { canMove: false, usesDefaultPath: false }), true), ["open"], "no move rights")
-  // Available: syncing comes first.
-  assert.deepEqual(acts(row("A"), true), ["sync", "custom"])
-  // Remembered somewhere other than the default: the default is offered too.
-  assert.deepEqual(acts(row("A", Object.assign({ canForget: true }, linked)), true),
-    ["sync", "syncDefault", "custom", "open", "forget"])
-  // Remembered at the default location: once is enough.
-  assert.deepEqual(acts(row("A", { linkedPath: row("A").defaultPath, linkedPathUsable: true }), true),
-    ["sync", "custom", "open"])
-  // A remembered folder that is gone: nothing to open, still forgettable.
-  assert.deepEqual(acts(row("A", { linkedPath: "/home/u/Gone", linkedPathUsable: false, canForget: true }), true),
-    ["sync", "custom", "forget"])
-  assert.deepEqual(acts(row("A", { canEnable: false }), true), [], "nothing applies")
-  // Paused: no changes that need the daemon; opening and forgetting stay.
-  assert.deepEqual(acts(synced("D", { canMove: true, usesDefaultPath: false }), false), ["open"])
-  assert.deepEqual(acts(row("A", Object.assign({ canForget: true }, linked)), false), ["open", "forget"])
-  // While an action runs: no changes at all.
-  assert.deepEqual(acts(synced("D", { canMove: true, pending: "moving" }), true), ["open"])
-  assert.deepEqual(acts(row("A", { pending: "enabling", canForget: true }), true), [])
-  assert.deepEqual(acts(undefined, true), [])
+  const linked = { linkedPath: "/home/u/Work/Old", linkedPathUsable: true, usesDefaultPath: false, canForget: true }
+  const gone = { linkedPath: "/home/u/Gone", linkedPathUsable: false, canForget: true }
+  const icon = Model.rowIcon
+
+  // Kinds, as drawn: pending rows sit where they are going.
+  assert.equal(Model.rowKind(synced("D")), "synced")
+  assert.equal(Model.rowKind(row("A")), "available")
+  assert.equal(Model.rowKind(row("A", linked)), "remembered")
+  assert.equal(Model.rowKind(row("A", gone)), "remembered", "a remembered folder that is gone")
+  assert.equal(Model.rowKind(row("A", { pending: "enabling" })), "synced")
+  assert.equal(Model.rowKind(synced("D", { pending: "disabling" })), "remembered", "keeps its folder")
+  assert.equal(Model.rowKind(row("A", Object.assign({ pending: "forgetting" }, linked))), "remembered")
+  assert.equal(Model.rowKind(undefined), "available")
+
+  // Synced: change folder, needs the daemon and move rights.
+  assert.deepEqual(icon(synced("D"), true), { action: "change", enabled: true, reason: "" })
+  assert.deepEqual(icon(synced("D"), false), { action: "change", enabled: false, reason: "paused" })
+  assert.deepEqual(icon(synced("D", { pending: "moving" }), true), { action: "change", enabled: false, reason: "pending" })
+  assert.deepEqual(icon(synced("D", { canMove: false }), true), { action: "", enabled: false, reason: "" }, "no move rights")
+  // Remembered: forget folder, also while paused.
+  assert.deepEqual(icon(row("A", linked), true), { action: "forget", enabled: true, reason: "" })
+  assert.deepEqual(icon(row("A", linked), false), { action: "forget", enabled: true, reason: "" })
+  assert.deepEqual(icon(row("A", gone), true), { action: "forget", enabled: true, reason: "" })
+  assert.deepEqual(icon(row("A", Object.assign({ pending: "forgetting" }, linked)), true),
+    { action: "forget", enabled: false, reason: "pending" })
+  assert.deepEqual(icon(row("A", Object.assign({}, linked, { canForget: false })), true), { action: "", enabled: false, reason: "" })
+  // Not on this device: only the switch.
+  assert.deepEqual(icon(row("A"), true), { action: "", enabled: false, reason: "" })
+  assert.deepEqual(icon(undefined, true), { action: "", enabled: false, reason: "" })
+  // Starting or stopping keeps the icon the row has now, disabled.
+  assert.deepEqual(icon(synced("D", { pending: "disabling" }), true), { action: "change", enabled: false, reason: "pending" })
+  assert.deepEqual(icon(row("A", Object.assign({ pending: "enabling" }, linked)), true),
+    { action: "forget", enabled: false, reason: "pending" })
+  assert.deepEqual(icon(row("A", { pending: "enabling" }), true), { action: "", enabled: false, reason: "" }, "nothing before, nothing now")
+
+  // One-line names and one-pass placeholders.
+  assert.equal(Model.oneLine("Q1\nReports\r\nfinal\u2028x"), "Q1 Reports final x")
+  assert.equal(Model.oneLine(null), "")
+  assert.equal(Model.fillPlaceholders("%1 (%2)", ["Sync to /home/u/%2 and %1", "Space"]), "Sync to /home/u/%2 and %1 (Space)")
+
+  // Opening: the synced folder, or a remembered one that is still there.
+  assert.equal(Model.rowOpenable(synced("D")), true)
+  assert.equal(Model.rowOpenable(row("A", linked)), true)
+  assert.equal(Model.rowOpenable(row("A", gone)), false)
+  assert.equal(Model.rowOpenable(row("A")), false)
+  assert.equal(Model.rowOpenable(null), false)
+
+  // Asking where to sync: only when the default location would be used.
+  assert.equal(Model.rowAsksWhere(row("A")), true)
+  assert.equal(Model.rowAsksWhere(row("A", gone)), true, "the remembered folder is gone")
+  assert.equal(Model.rowAsksWhere(row("A", linked)), false, "one click back to the remembered folder")
+  assert.equal(Model.rowAsksWhere(synced("D")), false)
+
   assert.equal(Model.rowTargetFolder(row("A", linked)), "/home/u/Work/Old")
   assert.equal(Model.rowTargetFolder(row("A", { linkedPath: "/home/u/Gone", linkedPathUsable: false })), row("A").defaultPath)
   assert.equal(Model.rowTargetFolder(null), "")

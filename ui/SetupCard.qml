@@ -146,16 +146,22 @@ Item {
         font.pixelSize: Style.font.body
         font.bold: true
         wrapMode: Text.Wrap
+        // Wraps to as many lines as it needs, never cut off with "…".
+        elide: Text.ElideNone
       }
 
       PlainText {
         width: parent.width
         visible: text !== ""
+        objectName: "setupBody"
         text: root.body
         color: root.dim
         font.family: root.fontFamily
         font.pixelSize: Style.font.bodySmall
+        // Wraps to as many lines as it needs (the paused card's body was cut
+        // off with "…" at narrow widths), never elided.
         wrapMode: Text.Wrap
+        elide: Text.ElideNone
       }
     }
 

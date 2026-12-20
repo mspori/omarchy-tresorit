@@ -17,8 +17,8 @@ import "Cursor.js" as Cursor
 //   footer slot    ui/AccountSection.qml installed and an account known,
 //                                        paused included (showFooter)
 //
-// It owns the keyboard cursor (ui/Cursor.js), the selected tab, the expanded
-// tresor row and the confirmation dialog. Panel.qml (T47) puts it inside a
+// It owns the keyboard cursor (ui/Cursor.js), the selected tab, the key hint
+// line, the confirmation dialog and the "where should it sync" dialog. Panel.qml (T47) puts it inside a
 // PanelKeyCatcher and forwards the catcher's signals:
 //
 //   onMoveRequested:     function(dx, dy) { content.handleMove(dx, dy) }
@@ -33,15 +33,14 @@ import "Cursor.js" as Cursor
 // reset() when the panel opens. handleKey(event) does the same from a raw key
 // event, for a host without a catcher.
 //
-// Custom folder picker (T43). "Sync to a custom folder…" and "Change
-// location…" emit pickFolderRequested(tresorId). Zenity needs the keyboard,
+// Custom folder picker (T43). "Change folder" and "Choose a folder…" (in the
+// "where should it sync" dialog) emit pickFolderRequested(tresorId). Zenity needs the keyboard,
 // so the host answers:
 //
 //   onPickFolderRequested: function(id) { <close the panel>; content.requestPicker(id) }
 //   onPickerFinished:      function(id) { <open the panel>; content.restoreFocus(id) }
 //
-// requestPicker(id) remembers where the cursor and the open action strip
-// were, then runs ui/FolderPicker.qml from the tresor's folder. pickerFinished
+// requestPicker(id) remembers where the cursor was, then runs ui/FolderPicker.qml from the tresor's folder. pickerFinished
 // follows every requestPicker() exactly once (picked, cancelled, failed, or
 // not started: an unknown tresor), except one refused because a chooser is
 // already open; that chooser's own pickerFinished follows. A picked folder goes to service.moveSync(id, path) when the
@@ -49,14 +48,13 @@ import "Cursor.js" as Cursor
 // doesn't; the helper's merge/move confirmation then opens in the panel. A
 // chooser that fails shows a short notice in the hero; a cancel says nothing.
 // On that reopen the host calls restoreFocus(id) instead of reset(): it puts
-// the cursor back on the button that asked (or the row's ⋯ if that is gone,
-// or the row) and gives the keys back.
+// the cursor back on the control that asked (or the row, if that is gone)
+// and gives the keys back.
 //
 // Slot components all take the same properties, set by bindSlot():
 //   service, strings, host (this item), cursor (position or null),
 //   phase (displayPhase), foreground, urgent, dim, fontFamily
-// TresorList also gets expandedTresorId. A slot reports what it can focus
-// through:
+// A slot reports what it can focus through:
 //   readonly property var cursorItems   Cursor.js items of its section, top to
 //                                       bottom (hero -> "header", setup ->
 //                                       "setup", tresors -> "rows", activity
@@ -65,6 +63,8 @@ import "Cursor.js" as Cursor
 //                                       Cursor.activate()'s result, how =
 //                                       {toggle, modifiers}: toggle is true
 //                                       for Space (flip the switch, §12)
+//   function keyAction(id, action)      (TresorList) C / F on a row:
+//                                       "change" or "forget"; true if it ran
 //   function cursorTarget(id)           (body slots) the Item to scroll to.
 //                                       It must return a laid-out item:
 //                                       rebuilt Repeater rows sit at y=0 until
@@ -81,11 +81,13 @@ import "Cursor.js" as Cursor
 //   host.pointAt(section, id, part)     the same without that check, for
 //                                       controls that only report hovered
 //                                       (ToggleSwitch)
-//   host.setExpanded(tresorId)          "" collapses; Esc collapses first
-//   host.reveal(item)                   scrolls the list just enough to show
-//                                       item (an opening action strip), never
-//                                       past its top
 //   host.pickFolder(tresorId)           custom folder picker (T43)
+//   host.askWhereToSync(tresorId)       the "where should it sync" dialog
+//
+// Keys (one per plugin action, T62): Space turns the focused row's sync on
+// or off, Enter opens its folder or presses the focused control, C changes
+// a synced row's folder, F forgets a remembered one, R refreshes. Arrows (and
+// h/j/k/l), Tab, Esc and Delete/x come from the shell's PanelKeyCatcher.
 Item {
   id: root
 
@@ -103,7 +105,10 @@ Item {
   // Harness hints (tools/preview/fixtures/*.json "ui").
   property string initialTab: "tresors"
   property var previewCursor: null
-  property string expandedTresorId: ""
+  // Shows the key hint line, as after a key press (tools/preview fixtures).
+  property bool previewKeyboard: false
+  // Opens the "where should it sync" dialog for this tresor id.
+  property string previewAskWhere: ""
 
   // The body's scrolling list, for the host (as in the Dropbox panel).
   readonly property alias panelFlick: flick
@@ -112,7 +117,10 @@ Item {
   readonly property bool moreAbove: bodyArea.visible && flick.contentY > 1
   readonly property bool moreBelow: bodyArea.visible
     && flick.contentY + flick.height < flick.contentHeight - 1
-  readonly property real scrollFadeHeight: Style.space(28)
+  // About one row tall, so some fade always shows over the next row, also
+  // when the edge falls in the gap between two rows; never more than a third
+  // of a short list.
+  readonly property real scrollFadeHeight: Math.min(Style.space(40), Math.max(Style.space(16), flick.height / 3))
   // 0 with reduced motion: the fades then appear and go at once.
   readonly property int scrollFadeMs: Style.duration(140)
   // The panel surface the fades blend into.
@@ -170,8 +178,6 @@ Item {
 
   function selectTab(tab) {
     if (tab !== "tresors" && tab !== "activity") return
-    // An expanded row on the other tab would be collapsed invisibly by Esc.
-    if (tab !== currentTab) expandedTresorId = ""
     currentTab = tab
     flick.contentY = 0
   }
@@ -189,9 +195,6 @@ Item {
   // pointer placed stays put, so the list never moves under the mouse.
   property bool _cursorByKeys: false
   readonly property var cursor: cursorActive ? cursorPos : null
-  // The parts of a tresor row's own line (ui/TresorList.qml); any other part
-  // in the rows section is an action of its strip.
-  readonly property var tresorRowParts: ["main", "actions", "switch"]
 
   function _items(slot) {
     return slot && slot.item && slot.item.cursorItems ? slot.item.cursorItems : []
@@ -214,58 +217,69 @@ Item {
     // this counts as hover.
     pointerGate.reset()
     if (cursorPos) {
-      // A cursor on an action that is gone (the strip closed, by Esc, `.`,
-      // ⋯ or a click elsewhere, or the action no longer applies) goes back
-      // to the row's ⋯ button.
-      cursorPos = _normalizeRowCursor(cursorPos)
+      // A part that is gone (an icon that no longer applies) falls back to
+      // the row's name.
+      cursorPos = Cursor.normalize(cursorPos, layout)
       // The focused row may have moved (renamed, started syncing, ...).
       if (cursorActive && _cursorByKeys) scrollCursorIntoView()
     }
   }
-  onExpandedTresorIdChanged: {
-    var row = expandedTresorId !== "" ? _expandedRow() : null
-    _expandedGroupSynced = !!row && Model.rowShowsSynced(row)
-    _dropMissingExpanded()
-  }
-
-  // Not from onLayoutChanged: the expanded row's action strip is part of the
-  // tresor list's cursorItems, so clearing the id while the layout updates
-  // would re-enter that binding.
+  // The "where should it sync" dialog follows its tresor: it closes when the
+  // tresor is gone, starts syncing some other way, can't be turned on any
+  // more, or the list isn't shown.
   Connections {
-    target: root.showTabs && root.currentTab === "tresors" ? bodySlot.item : null
+    target: root.service
     ignoreUnknownSignals: true
-    function onRowsChanged() { root._dropMissingExpanded() }
+    function onTresorsChanged() { root._checkAskWhere() }
+    function onRunningChanged() { root._checkAskWhere() }
   }
-  onShowTabsChanged: if (!showTabs) expandedTresorId = ""
+  onShowTabsChanged: _checkAskWhere()
+  onCurrentTabChanged: _checkAskWhere()
 
-  // Collapse when the expanded tresor isn't in the shown list any more, so
-  // Esc never collapses a row nobody sees. Checked only once the tresor list
-  // is loaded: an id given before that (a createObject() property, the
-  // harness hint) waits for the list. Leaving the list (tab switch, tabs
-  // hidden) clears it in selectTab() and onShowTabsChanged.
-  //
-  // Also collapses when the expanded tresor changes group (available <->
-  // synced, by its switch, an action elsewhere or a snapshot): its strip
-  // was for the other group, and the row moves away from where it opened.
-  // The group is the drawn one (Model.rowShowsSynced), so turning the
-  // switch on closes it at once.
-  property bool _expandedGroupSynced: false
+  // ---------------------------------------------------------------------
+  // "Where should <name> sync?" (T62)
 
-  function _expandedRow() {
-    var list = bodySlot.status === Loader.Ready ? bodySlot.item : null
-    if (!list || typeof list.rowById !== "function") return undefined
-    return list.rowById(expandedTresorId)
+  // The tresor the dialog asks about, "" while it's closed.
+  property string askWhereTresorId: ""
+  readonly property var askWhereRow: askWhereTresorId !== "" && service ? _serviceRow(askWhereTresorId) : null
+
+  function _canAskWhere(row) {
+    return !!row && !!service && Model.rowAsksWhere(row) && Model.rowSwitch(row, service.running === true).enabled
   }
 
-  function _dropMissingExpanded() {
-    if (expandedTresorId === "") return
-    if (!showTabs || currentTab !== "tresors" || bodySlot.status !== Loader.Ready) return
-    var row = _expandedRow()
-    if (row === undefined) return
-    if (row !== null && Model.rowShowsSynced(row) === _expandedGroupSynced) return
-    expandedTresorId = ""
+  // Opens the dialog for a tresor that would sync to the default location
+  // (TresorList.toggleSync). Returns whether it opened.
+  function askWhereToSync(tresorId) {
+    var id = String(tresorId === undefined || tresorId === null ? "" : tresorId)
+    if (dialogOpen || !_canAskWhere(_serviceRow(id))) return false
+    askWhereTresorId = id
+    return true
+  }
+
+  function _checkAskWhere() {
+    if (askWhereTresorId === "") return
+    if (!showTabs || currentTab !== "tresors" || !_canAskWhere(_serviceRow(askWhereTresorId))) askWhereTresorId = ""
+  }
+
+  // Whether the asked-about tresor has a default folder to offer.
+  readonly property bool askWhereHasDefault: !!askWhereRow && String(askWhereRow.defaultPath || "") !== ""
+
+  // "default": sync to the default folder (enableSync with no path: the
+  // helper picks it, and asks before merging into a folder that isn't
+  // empty); "choose": the folder chooser, then the same flow with that
+  // folder; anything else cancels. The dialog closes first, so a merge
+  // confirmation opens on its own. No default folder, no "default".
+  function _answerAskWhere(choice) {
+    var id = askWhereTresorId
+    var hasDefault = askWhereHasDefault
+    askWhereTresorId = ""
+    if (id === "" || !_canAskWhere(_serviceRow(id))) return
+    if (choice === "default" && hasDefault) service.enableSync(id)
+    else if (choice === "choose") pickFolder(id)
   }
   onPreviewCursorChanged: showCursorAt(previewCursor)
+  onPreviewKeyboardChanged: keyboardMode = previewKeyboard
+  onPreviewAskWhereChanged: if (previewAskWhere !== "") Qt.callLater(function() { root.askWhereToSync(root.previewAskWhere) })
 
   // Puts the cursor on a position ({section, index | id, part}) and shows it.
   function showCursorAt(pos) {
@@ -285,6 +299,7 @@ Item {
     if (!pos) return
     _scrollPending = false
     _cursorByKeys = false
+    keyboardMode = false
     cursorPos = pos
     cursorActive = true
   }
@@ -305,32 +320,17 @@ Item {
     referenceItem: root
   }
 
-  // Opens one row's action strip ("" closes it).
-  function setExpanded(tresorId) {
-    expandedTresorId = tresorId === undefined || tresorId === null ? "" : String(tresorId)
-  }
-
-  // Scrolls the body the least that shows all of item, keeping its top in
-  // view when it is taller than the list. Only ever down to it: an item
-  // above the view is left alone (it was opened from where it is).
-  function reveal(item) {
-    if (!item || !item.visible || flick.height <= 0) return
-    var margin = Style.space(6)
-    var top = item.mapToItem(flick.contentItem, 0, 0).y
-    var bottom = top + item.height
-    var maxY = Math.max(0, flick.contentHeight - flick.height)
-    var y = flick.contentY
-    if (bottom + margin > y + flick.height) y = Math.min(bottom + margin - flick.height, top - margin)
-    y = Math.max(0, Math.min(maxY, y))
-    if (y > flick.contentY) flick.contentY = y
+  // Any press of the pointer in the panel, moved or not: the hint line
+  // hides (the mouse is in use).
+  function pointerPressed() {
+    keyboardMode = false
   }
 
   function pickFolder(tresorId) {
     pickFolderRequested(String(tresorId))
   }
 
-  // Where the cursor was when the picker opened: {tresorId, pos, expanded,
-  // groupSynced}.
+  // Where the cursor was when the picker opened: {tresorId, pos}.
   property var _pickerReturn: null
 
   function _serviceRow(tresorId) {
@@ -350,9 +350,7 @@ Item {
     if (picker.running) return false
     _pickerReturn = {
       tresorId: id,
-      pos: cursorActive && cursorPos ? Object.assign({}, cursorPos) : null,
-      expanded: expandedTresorId,
-      groupSynced: !!row && Model.rowShowsSynced(row)
+      pos: cursorActive && cursorPos ? Object.assign({}, cursorPos) : null
     }
     if (row && picker.pick(row, service ? service.syncRoot : "")) return true
     Qt.callLater(function() { root.pickerFinished(id) })
@@ -383,17 +381,11 @@ Item {
     var saved = _pickerReturn && _pickerReturn.tresorId === id ? _pickerReturn : null
     _pickerReturn = null
     if (currentTab !== "tresors") selectTab("tresors")
-    // A host that reset() on open cleared the strip; reopen it unless the
-    // row changed group meanwhile (enabling moves it to SYNCED).
-    if (saved && expandedTresorId === "" && saved.expanded === id) {
-      const row = _serviceRow(id)
-      if (row && Model.rowShowsSynced(row) === saved.groupSynced) setExpanded(id)
-    }
     var want = saved && saved.pos && saved.pos.section === "rows" && String(saved.pos.id) === id
       ? saved.pos
       : cursorPos && cursorPos.section === "rows" && String(cursorPos.id) === id ? cursorPos
       : { section: "rows", id: id, index: 0, part: "main" }
-    var pos = _normalizeRowCursor(want)
+    var pos = Cursor.normalize(want, layout)
     if (pos && pos.section === "rows" && String(pos.id) === id) {
       cursorPos = pos
       cursorActive = true
@@ -401,18 +393,6 @@ Item {
       scrollCursorIntoView()
     }
     if (!dialogOpen) focusKeys()
-  }
-
-  // Cursor.normalize, except that a cursor on a strip action that is gone
-  // goes to the row's ⋯ button, where the strip opens from. Cursor.js alone
-  // would fall back to the row's first part.
-  function _normalizeRowCursor(pos) {
-    var next = Cursor.normalize(pos, layout)
-    if (next && pos.section === "rows" && next.section === "rows" && String(next.id) === String(pos.id)
-        && next.part !== pos.part && tresorRowParts.indexOf(String(pos.part)) < 0) {
-      next = Cursor.normalize({ section: "rows", id: next.id, index: next.index, part: "actions" }, layout) || next
-    }
-    return next
   }
 
   Timer {
@@ -431,29 +411,64 @@ Item {
     onFailed: function(tresorId, detail) { root._pickerFailed(tresorId, detail) }
   }
 
-  // For the panel opening: no cursor, nothing expanded, top of the list.
+  // For the panel opening: no cursor, no key hints, top of the list.
   function reset() {
     _scrollPending = false
     _scrollItem = null
     cursorActive = false
     cursorPos = null
-    expandedTresorId = ""
+    keyboardMode = false
     flick.contentY = 0
   }
 
   // ---------------------------------------------------------------------
   // Keys
 
-  readonly property bool dialogOpen: confirmDialog.opened
+  readonly property bool dialogOpen: confirmDialog.opened || askWhereDialog.opened
   // The ConfirmDialog, for tests (selectedIndex, labels).
   readonly property alias dialog: confirmDialog
+  // The "where should it sync" dialog (ui/SyncChoiceDialog.qml), for tests.
+  readonly property alias askWhere: askWhereDialog
   property bool _returnPending: false
 
+  // Whether the keyboard was used in the panel last (the hint line shows):
+  // set by a key press, cleared by real pointer movement and on open.
+  property bool keyboardMode: false
+
+  function _keyUsed() {
+    keyboardMode = true
+    keyActivation.restart()
+  }
+
+  // Running for a moment after a key acted: a dialog that opens meanwhile
+  // was opened by that key, and an Enter right after it (the same key still
+  // held, or pressed twice) mustn't answer it.
+  Timer {
+    id: keyActivation
+    interval: root.activationGuardMs
+  }
+
+  Timer {
+    id: openGuard
+    interval: root.activationGuardMs
+  }
+
+  function _dialogOpened() {
+    if (!keyActivation.running) return
+    openGuard.restart()
+    _repeatBlocked = true
+  }
+
   function handleMove(dx, dy) {
+    if (askWhereDialog.opened) {
+      askWhereDialog.move(dx, dy)
+      return
+    }
     if (dialogOpen) {
       if (dx !== 0) confirmDialog.selectedIndex = confirmDialog.selectedIndex === 0 ? 1 : 0
       return
     }
+    _keyUsed()
     // The keys reflow nothing under the pointer by themselves, but a moved
     // cursor must not be taken back by the next stray hover event.
     pointerGate.reset()
@@ -477,18 +492,21 @@ Item {
   function handleActivate(modifiers) {
     var isReturn = _returnPending
     _returnPending = false
-    // Just after the dialog closed: a fast second Enter or a held key would
+    // Just after a dialog closed: a fast second Enter or a held key would
     // act on whatever the cursor sits on now (after signing out, the pause
     // switch).
     if (!dialogOpen && activationGuard.running) return
     if (dialogOpen) {
-      // Only Enter answers the dialog, as in ConfirmDialog.handleKey: a
-      // Space meant for a row switch must not confirm.
-      if (!isReturn) return
-      if (confirmDialog.selectedIndex === 0) confirmDialog.canceled()
+      // Only Enter answers a dialog, as in ConfirmDialog.handleKey: a Space
+      // meant for a row switch must not confirm. Nor does an Enter right
+      // after the dialog opened (a key still held from what opened it).
+      if (!isReturn || openGuard.running) return
+      if (askWhereDialog.opened) askWhereDialog.choose(askWhereDialog.selectedIndex)
+      else if (confirmDialog.selectedIndex === 0) confirmDialog.canceled()
       else confirmDialog.confirmed()
       return
     }
+    _keyUsed()
     if (!cursorActive || !cursorPos) return
     var target = Cursor.activate(cursorPos, layout)
     if (!target) return
@@ -497,49 +515,33 @@ Item {
       return
     }
     var slot = slotFor(target.section)
-    var wasExpanded = expandedTresorId
     if (slot && slot.item && typeof slot.item.activate === "function")
       slot.item.activate(target, { toggle: !isReturn, modifiers: modifiers || 0 })
-    _focusOpenedStrip(wasExpanded)
   }
 
-  // A strip opened from the keyboard (Enter or Space on ⋯ or on an
-  // available row, `.`/M) takes the cursor onto its first action, so an
-  // available tresor syncs with Enter, Enter. Opening it with the mouse
-  // leaves the cursor where it is (setExpanded() alone).
-  function _focusOpenedStrip(wasExpanded) {
-    var id = expandedTresorId
-    if (id === "" || id === wasExpanded || !cursorActive || !cursorPos) return
-    if (cursorPos.section !== "rows" || String(cursorPos.id) !== id) return
-    var items = layout.sections[3].items
-    for (var i = 0; i < items.length; i++) {
-      var item = items[i]
-      if (item && String(item.id) === id && item.actions && item.actions.length > 0) {
-        cursorPos = Cursor.normalize({ section: "rows", id: id, index: i, part: item.actions[0] }, layout)
-        _cursorByKeys = true
-        scrollCursorIntoView()
-        return
-      }
-    }
-  }
-
+  // The plugin's letter keys: R refreshes; C and F change or forget the
+  // focused row's folder, when that row offers it.
   function handleText(text, modifiers) {
     if (dialogOpen) return
-    if (text === "r" || text === "R") {
+    // Plain letters only (Shift is fine): Alt+C, Ctrl+C or Super+F belong to
+    // someone else.
+    if ((modifiers || 0) & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) return
+    var t = String(text || "").toLowerCase()
+    if (t !== "r" && t !== "c" && t !== "f") return
+    _keyUsed()
+    if (t === "r") {
       if (service) service.refresh()
-    } else if (text === "." || text === "m" || text === "M") {
-      if (cursorActive && cursorPos && cursorPos.section === "rows") {
-        var wasExpanded = expandedTresorId
-        setExpanded(expandedTresorId === String(cursorPos.id) ? "" : cursorPos.id)
-        _focusOpenedStrip(wasExpanded)
-      }
+      return
     }
+    if (!cursorActive || !cursorPos || cursorPos.section !== "rows") return
+    var list = bodySlot.item
+    if (list && typeof list.keyAction === "function") list.keyAction(cursorPos.id, t === "c" ? "change" : "forget")
   }
 
-  // Esc: cancel the dialog, else collapse an expanded row, else close.
+  // Esc: cancel a dialog, else close.
   function handleClose() {
-    if (dialogOpen) confirmDialog.canceled()
-    else if (expandedTresorId !== "") setExpanded("")
+    if (askWhereDialog.opened) askWhereDialog.canceled()
+    else if (confirmDialog.opened) confirmDialog.canceled()
     else closeRequested()
   }
 
@@ -551,9 +553,21 @@ Item {
       slot.item.deleteRequested(target)
   }
 
+  // Raw keys while a dialog has the focus: a held Enter (auto-repeat, or
+  // any Enter right after the dialog opened) answers nothing.
+  function _dialogKey(dialog, event) {
+    var key = event.key
+    if (key === Qt.Key_Return || key === Qt.Key_Enter) {
+      if (openGuard.running || (event.isAutoRepeat && _repeatBlocked)) return true
+    }
+    if (!event.isAutoRepeat) _repeatBlocked = false
+    return dialog.handleKey(event)
+  }
+
   // A raw key event, mapped like PanelKeyCatcher maps it. True when used.
   function handleKey(event) {
-    if (dialogOpen) return confirmDialog.handleKey(event)
+    if (askWhereDialog.opened) return _dialogKey(askWhereDialog, event)
+    if (dialogOpen) return _dialogKey(confirmDialog, event)
     var key = Util.readingKey(event, true)
     var t = event.text || ""
     if (key === Qt.Key_Return || key === Qt.Key_Enter || key === Qt.Key_Space) {
@@ -572,7 +586,7 @@ Item {
       handleActivate(event.modifiers)
     } else if (key === Qt.Key_Space) handleActivate(event.modifiers)
     else if (key === Qt.Key_Delete || t === "x" || t === "X") handleDelete()
-    else if (["r", "R", ".", "m", "M"].indexOf(t) >= 0) handleText(t, event.modifiers)
+    else if (["r", "R", "c", "C", "f", "F"].indexOf(t) >= 0) handleText(t, event.modifiers)
     else return false
     return true
   }
@@ -628,7 +642,9 @@ Item {
     var item = target && body && typeof body.cursorTarget === "function" ? body.cursorTarget(target.id) : null
     _scrollItem = item
     if (!item || !item.visible || item.height <= 0 || flick.height <= 0) return
-    var margin = Style.space(6)
+    // Clear of the edge fades, so the focused row stays readable, while the
+    // list is tall enough for that.
+    var margin = Math.max(Style.space(6), Math.min(scrollFadeHeight, (flick.height - item.height) / 2))
     var itemTop = item.mapToItem(flick.contentItem, 0, 0).y
     var itemBottom = itemTop + item.height
     var maxY = Math.max(0, flick.contentHeight - flick.height)
@@ -645,9 +661,18 @@ Item {
   Commons.Translations { id: ownStrings; directory: Qt.resolvedUrl("..") + "i18n" }
 
   readonly property real sectionSpacing: Style.space(12)
+  // Under the list: room for the key hint line, reserved whether it shows
+  // or not, so it appears without moving anything.
+  // Below the hint the same gap as between the footer's separator and its
+  // Account line (AccountSection's spacing), so the hint, the line and the
+  // footer read as evenly spaced; above it a smaller one, over the list's
+  // fade.
+  readonly property real hintGapBelow: Style.space(8)
+  readonly property real hintGapAbove: Style.space(4)
+  readonly property real hintLaneHeight: Math.max(sectionSpacing, Math.ceil(hintFont.height) + hintGapAbove + hintGapBelow)
   readonly property real fixedHeight: fixedTop.implicitHeight
-    + (bodyArea.visible ? sectionSpacing : 0)
-    + (footerSlot.visible ? footerSlot.implicitHeight + sectionSpacing : 0)
+    + (bodyArea.visible ? sectionSpacing + hintLaneHeight : 0)
+    + (footerSlot.visible ? footerSlot.implicitHeight + (bodyArea.visible ? 0 : sectionSpacing) : 0)
 
   implicitWidth: Style.space(380)
   // Tall enough for the confirmation card while it's open, even over the
@@ -668,7 +693,6 @@ Item {
     item.urgent = Qt.binding(function() { return root.urgent })
     item.dim = Qt.binding(function() { return root.dim })
     item.fontFamily = Qt.binding(function() { return root.fontFamily })
-    if ("expandedTresorId" in item) item.expandedTresorId = Qt.binding(function() { return root.expandedTresorId })
   }
 
   Column {
@@ -742,7 +766,7 @@ Item {
     anchors.top: fixedTop.bottom
     anchors.topMargin: root.sectionSpacing
     anchors.bottom: footerSlot.visible ? footerSlot.top : parent.bottom
-    anchors.bottomMargin: footerSlot.visible ? root.sectionSpacing : 0
+    anchors.bottomMargin: root.hintLaneHeight
     width: parent.width
 
     // The wheel, a flick or the cursor scrolls it. A soft fade at an edge
@@ -773,13 +797,7 @@ Item {
         width: flick.width
         active: root.showTabs
         source: root.currentTab === "activity" ? "ActivityList.qml" : "TresorList.qml"
-        onLoaded: {
-          root.bindSlot(item)
-          // An id given before the list loaded: its group is known only now.
-          var row = root.expandedTresorId !== "" ? root._expandedRow() : null
-          if (row) root._expandedGroupSynced = Model.rowShowsSynced(row)
-          root._dropMissingExpanded()
-        }
+        onLoaded: root.bindSlot(item)
       }
     }
 
@@ -797,6 +815,7 @@ Item {
       visible: opacity > 0
       gradient: Gradient {
         GradientStop { position: 0.0; color: root.fadeColor }
+        GradientStop { position: 0.35; color: Qt.rgba(root.fadeColor.r, root.fadeColor.g, root.fadeColor.b, 0.7) }
         GradientStop { position: 1.0; color: Qt.rgba(root.fadeColor.r, root.fadeColor.g, root.fadeColor.b, 0) }
       }
       Behavior on opacity { NumberAnimation { duration: root.scrollFadeMs; easing.type: Easing.OutCubic } }
@@ -812,9 +831,166 @@ Item {
       visible: opacity > 0
       gradient: Gradient {
         GradientStop { position: 0.0; color: Qt.rgba(root.fadeColor.r, root.fadeColor.g, root.fadeColor.b, 0) }
+        GradientStop { position: 0.65; color: Qt.rgba(root.fadeColor.r, root.fadeColor.g, root.fadeColor.b, 0.7) }
         GradientStop { position: 1.0; color: root.fadeColor }
       }
       Behavior on opacity { NumberAnimation { duration: root.scrollFadeMs; easing.type: Easing.OutCubic } }
+    }
+  }
+
+  // ---------------------------------------------------------------------
+  // Key hints (T62). Omarchy's panels name actions in tooltips and, in the
+  // notifications panel, put a key next to a button in keyboard mode; this
+  // line does the same for the focused item, once a key was pressed in the
+  // panel: "Space sync · Enter open · C change folder · R refresh". It sits
+  // in a lane reserved under the list, never wraps, and drops the least
+  // important hints when narrow.
+
+  FontMetrics { id: hintFont; font.family: root.fontFamily; font.pixelSize: Style.font.caption }
+  FontMetrics { id: hintKeyFont; font.family: root.fontFamily; font.pixelSize: Style.font.caption; font.bold: true }
+
+  // [{key, pattern, rank}] for the focused item, in drawn order; rank 1 is
+  // the most important. pattern is the whole hint with %1 where the key
+  // goes ("%1 sync"), so a translation can put the key anywhere.
+  readonly property var keyHints: {
+    if (!keyboardMode || dialogOpen || !strings || !bodyArea.visible) return []
+    var t = strings.t
+    var pos = cursor
+    var out = []
+    if (pos && pos.section === "rows") {
+      var list = bodySlot.item
+      var row = list && typeof list.rowById === "function" ? list.rowById(pos.id) : null
+      var running = !!service && service.running === true
+      if (row) {
+        if (Model.rowSwitch(row, running).enabled)
+          out.push({ key: t("action.key.space"), pattern: t(row.synced === true ? "action.hint.stopSync" : "action.hint.sync"), rank: 1 })
+        if (pos.part === "main" && Model.rowOpenable(row) && Model.rowPending(row) === "")
+          out.push({ key: t("action.key.enter"), pattern: t("action.hint.open"), rank: 3 })
+        var icon = Model.rowIcon(row, running)
+        if (icon.enabled) out.push(icon.action === "change"
+          ? { key: t("action.key.c"), pattern: t("action.hint.change"), rank: 2 }
+          : { key: t("action.key.f"), pattern: t("action.hint.forget"), rank: 2 })
+      }
+    } else if (pos) {
+      out.push({ key: t("action.key.enter"), pattern: t("action.hint.select"), rank: 3 })
+    }
+    out.push({ key: t("action.key.r"), pattern: t("action.hint.refresh"), rank: 4 })
+    return out
+  }
+
+  // A hint's text around its key: {before, key, after}.
+  function _hintParts(hint) {
+    var pattern = String(hint.pattern || "")
+    var at = pattern.indexOf("%1")
+    if (at < 0) return { before: pattern, key: "", after: "" }
+    return { before: pattern.slice(0, at), key: hint.key, after: pattern.slice(at + 2) }
+  }
+
+  function _hintWidth(list) {
+    var w = 0
+    var sep = hintFont.advanceWidth(strings ? strings.t("action.hint.separator") : "")
+    for (var i = 0; i < list.length; i++) {
+      var p = _hintParts(list[i])
+      w += hintFont.advanceWidth(p.before) + hintKeyFont.advanceWidth(p.key) + hintFont.advanceWidth(p.after)
+      if (i > 0) w += sep
+    }
+    return w
+  }
+
+  // keyHints with the least important dropped until the line fits.
+  readonly property var shownKeyHints: {
+    var list = keyHints.slice()
+    var room = width - Style.space(4)
+    while (list.length > 1 && _hintWidth(list) > room) {
+      var worst = 0
+      for (var i = 1; i < list.length; i++) if (list[i].rank > list[worst].rank) worst = i
+      list.splice(worst, 1)
+    }
+    return list
+  }
+
+  Item {
+    id: hintLine
+    objectName: "keyHintLine"
+    visible: opacity > 0
+    opacity: root.shownKeyHints.length > 0 ? 1 : 0
+    anchors.top: bodyArea.bottom
+    anchors.left: parent.left
+    anchors.right: parent.right
+    height: root.hintLaneHeight
+    Behavior on opacity { NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
+
+    // The text, for tests.
+    readonly property string text: {
+      var parts = []
+      for (var i = 0; i < root.shownKeyHints.length; i++) {
+        var p = root._hintParts(root.shownKeyHints[i])
+        parts.push(p.before + p.key + p.after)
+      }
+      return parts.join(root.strings ? root.strings.t("action.hint.separator") : " · ")
+    }
+
+    Row {
+      id: hintRow
+      anchors.left: parent.left
+      anchors.bottom: parent.bottom
+      anchors.bottomMargin: root.hintGapBelow
+      width: Math.min(implicitWidth, parent.width)
+      clip: true
+
+      Repeater {
+        model: root.shownKeyHints
+
+        // The separator follows the layout (it sits towards the previous
+        // hint, also mirrored); each hint reads in its own language's
+        // direction, so a mirrored layout with English text keeps "Space
+        // sync" as it is.
+        Row {
+          id: hint
+          required property var modelData
+          required property int index
+          readonly property var parts: root._hintParts(modelData)
+
+          PlainText {
+            visible: hint.index > 0
+            text: root.strings ? root.strings.t("action.hint.separator") : ""
+            color: root.dim
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
+            elide: Text.ElideNone
+          }
+
+          Row {
+            LayoutMirroring.enabled: Commons.I18n.rightToLeft
+            LayoutMirroring.childrenInherit: true
+
+            PlainText {
+              visible: text !== ""
+              text: hint.parts.before
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              elide: Text.ElideNone
+            }
+            PlainText {
+              text: hint.parts.key
+              color: root.foreground
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              font.bold: true
+              elide: Text.ElideNone
+            }
+            PlainText {
+              visible: text !== ""
+              text: hint.parts.after
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              elide: Text.ElideNone
+            }
+          }
+        }
+      }
     }
   }
 
@@ -881,10 +1057,10 @@ Item {
     if (cursorActive && _cursorByKeys) scrollCursorIntoView()
   }
 
-  // Whether item is part of the content, outside the dialog.
+  // Whether item is part of the content, outside the dialogs.
   function _inContent(item) {
     for (var p = item; p; p = p.parent) {
-      if (p === confirmDialog) return false
+      if (p === confirmDialog || p === askWhereDialog) return false
       if (p === root) return true
     }
     return false
@@ -894,6 +1070,7 @@ Item {
   // ConfirmDialog doesn't expose it: the card is the scrim's child that isn't
   // its MouseArea. 0 if that ever changes (the 220 px floor still applies).
   readonly property real dialogCardHeight: {
+    if (askWhereDialog.opened) return askWhereDialog.cardHeight
     if (!confirmDialog.opened) return 0
     var scrim = confirmDialog.children.length > 0 ? confirmDialog.children[0] : null
     var kids = scrim ? scrim.children : []
@@ -911,6 +1088,8 @@ Item {
     ignoreUnknownSignals: true
     function onPendingConfirmationChanged() {
       if (confirmDialog.opened) confirmDialog.selectedIndex = root.confirmationDefaultIndex
+      // One dialog at a time: a confirmation replaces the question.
+      if (root.service.pendingConfirmation) root.askWhereTresorId = ""
     }
   }
 
@@ -933,15 +1112,68 @@ Item {
         root._focusBeforeDialog = current && current !== root && root._inContent(current) ? current : null
         selectedIndex = root.confirmationDefaultIndex
         forceActiveFocus()
+        root._dialogOpened()
       } else {
         root._restoreFocusAfterDialog()
       }
     }
     Keys.onPressed: function(event) {
-      handleKey(event)
+      root._dialogKey(confirmDialog, event)
       event.accepted = true
     }
     onCanceled: if (root.service) root.service.cancelPending()
     onConfirmed: if (root.service) root.service.confirmPending()
+  }
+
+  SyncChoiceDialog {
+    id: askWhereDialog
+    objectName: "askWhereDialog"
+    anchors.fill: parent
+    z: 20
+    opened: root.askWhereRow !== null
+    // Names and paths are untrusted: the dialog draws them as PlainText.
+    // The name on one line (a line break in it becomes a space).
+    title: root.askWhereRow ? root.strings.t("tresor.where.title").arg(Model.confirmName(Model.oneLine(root.askWhereRow.name))) : ""
+    detail: !root.askWhereRow ? ""
+      : root.askWhereHasDefault ? root.strings.t("tresor.where.detail").arg(Model.breakable(String(root.askWhereRow.defaultPath)))
+      : root.strings.t("tresor.where.noDefault")
+    hasDefault: root.askWhereHasDefault
+    guardMs: root.activationGuardMs
+    cancelText: root.strings.t("action.cancel")
+    chooseText: root.strings.t("tresor.where.choose")
+    defaultText: root.strings.t("tresor.where.useDefault")
+    foreground: root.foreground
+    fontFamily: root.fontFamily
+    onOpenedChanged: {
+      var current = opened ? root.Window.activeFocusItem : null
+      if (opened) {
+        root._focusBeforeDialog = current && current !== root && root._inContent(current) ? current : null
+        forceActiveFocus()
+        root._dialogOpened()
+      } else {
+        root._restoreFocusAfterDialog()
+      }
+    }
+    Keys.onPressed: function(event) {
+      root._dialogKey(askWhereDialog, event)
+      event.accepted = true
+    }
+    onCanceled: root._answerAskWhere("")
+    onChooseFolder: root._answerAskWhere("choose")
+    onUseDefault: root._answerAskWhere("default")
+  }
+
+  // Sees every press in the panel and lets it through (accepted = false),
+  // so the controls below still get their clicks; hover and the wheel pass
+  // untouched (no hover, no wheel handler).
+  MouseArea {
+    objectName: "pointerPressWatch"
+    anchors.fill: parent
+    z: 100
+    acceptedButtons: Qt.AllButtons
+    onPressed: function(mouse) {
+      root.pointerPressed()
+      mouse.accepted = false
+    }
   }
 }

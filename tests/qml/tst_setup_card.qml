@@ -68,6 +68,29 @@ TestCase {
     Assert.ok(c.service.running, "the switch resumes")
   }
 
+  // The paused card's body wraps to as many lines as it needs at narrow
+  // widths, never cut off with "…".
+  function test_stopped_body_wraps_not_elided() {
+    var c = make({ phase: "stopped", running: false })
+    c.width = 200
+    var body = find(card(c), "setupBody")
+    Assert.ok(body, "body text")
+    Assert.equal(body.elide, Text.ElideNone)
+    Assert.ok(body.lineCount >= 2, "wrapped: " + body.lineCount + " lines")
+    Assert.ok(!body.truncated, "nothing cut off")
+  }
+
+  function find(item, name) {
+    if (!item) return null
+    if (item.objectName === name) return item
+    var kids = item.children || []
+    for (var i = 0; i < kids.length; i++) {
+      var hit = find(kids[i], name)
+      if (hit) return hit
+    }
+    return null
+  }
+
   function test_stopped_while_starting_says_so() {
     var c = make({ phase: "stopped", running: false, pendingAction: "starting" })
     var s = card(c)

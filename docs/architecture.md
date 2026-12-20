@@ -69,7 +69,7 @@ ui/
   StatusHero.qml, SyncProgress.qml
   SetupCard.qml
   TresorList.qml, TresorRow.qml
-  TresorActions.qml
+  SyncChoiceDialog.qml    "Where should <name> sync?" (three choices)
   FolderPicker.qml        Zenity folder chooser; the only UI file that runs a process
   ActivityList.qml, ActivityRow.qml
   AccountSection.qml
@@ -513,7 +513,6 @@ toggleDaemon(), startDaemon(), stopDaemon()
 enableSync(tresorId, path?)  // path optional: custom folder; omitted = remembered/default
 disableSync(tresorId)
 moveSync(tresorId, path)
-useDefaultLocation(tresorId)
 forgetFolder(tresorId)
 confirmPending(), cancelPending()
 signIn(method)              // "email" | "sso"; starts the daemon first if needed
@@ -554,20 +553,30 @@ The logo is pixel art in a single theme colour; `idle` has no overlay.
 │ [ Tresors ]  [ Activity ]            │ tabs (only when signed in)
 ├──────────────────────────────────────┤
 │ SYNCED                               │
-│ ▣ Documents                [⋯] (on)  │ meta: "~/Tresorit/Documents · Up to date"
-│   ↳ Open · Change location… · Use default · Forget
+│ ▣ Documents              [✎]  (on)  │ meta: "~/Tresorit/Documents · Up to date"
 │ AVAILABLE                            │
-│ ▢ Archive                       (off)│ meta: "Not on this device"
+│ ▢ Old                    [⊗]  (off) │ meta: "Not syncing · ~/Backups/Old"
+│ ▢ Archive                     (off) │ meta: "Not on this device"
+│ Space sync · Enter open · R refresh  │ key hints (after a key press)
 ├──────────────────────────────────────┤
 │ Account: user@example.com            │ footer: account, then three equal
 │ [Open Tresorit] [Sign out] [Unlink…] │ buttons (wrap when narrow)
 └──────────────────────────────────────┘
 ```
 
-- Turning a row switch on = `enableSync` (default location, one click).
-- Row click/Enter: synced or usable linked → open folder; otherwise enable sync.
-- Space: toggle the row switch. `.` or `M`: expand/collapse the row's actions.
-  `R`: refresh. Tab: shell panel switching. Esc: collapse actions, else close.
+- Rows by state (T62): synced → "Change folder" icon (chooser, then the move
+  confirmation); not syncing with a remembered folder → "Forget folder" icon;
+  not on this device → only the switch. A disabled icon's tooltip says why.
+- Switch on: a remembered folder that is still there syncs in one click;
+  otherwise the "Where should <name> sync?" dialog offers "Use default"
+  (selected), "Choose a folder…" and "Cancel", then the usual flow.
+- Row click/Enter on the name: open its folder (synced, or a remembered one
+  that is still there); otherwise nothing.
+- Keys, one per action: Space sync on/off · Enter open / press the focused
+  control · C change folder · F forget folder · R refresh. Arrows (h/j/k/l),
+  Tab, Esc and Delete/x come from the shell's PanelKeyCatcher.
+- Tooltips name their key ("Change folder (C)"); a quiet hint line under the
+  list lists the keys for the focused item once the keyboard is used.
 - Confirmations use `ConfirmDialog` inside the panel (pattern:
   `$OMARCHY_PATH/shell/plugins/agents/Panel.qml` around `deleteConfirm`).
   Zenity is only used to pick a custom folder.

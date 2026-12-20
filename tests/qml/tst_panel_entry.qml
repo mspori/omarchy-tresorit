@@ -134,11 +134,11 @@ TestCase {
       p.body.handleMove(0, 1)
       p.body.handleMove(0, 1)
       Assert.notEqual(at(p.body), "none")
-      p.body.setExpanded("Documents")
+      Assert.ok(p.body.keyboardMode)
       p.close()
       p.open()
       Assert.equal(at(p.body), "none")
-      Assert.equal(p.body.expandedTresorId, "")
+      Assert.ok(!p.body.keyboardMode, "no key hints until a key is pressed again")
       done()
     })
   }
@@ -306,7 +306,6 @@ TestCase {
       var b = p.body
       // A fake chooser that answers after a moment, so the panel is seen closed.
       b.pickerProgram = ["sh", "-c", "sleep 0.3; printf '%s\\n' /home/u/Elsewhere", "zenity"]
-      b.setExpanded("Photos")
       b.pickFolder("Photos")
       Assert.equal(p.opened, false, "closed while the chooser is open")
       Assert.ok(b.folderPicker.running, "closing didn't cancel the pick")

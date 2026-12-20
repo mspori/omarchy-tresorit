@@ -176,13 +176,14 @@
   "lastError": null,
   "notice": null,
   "pendingConfirmation": null,
-  "_comment": "Action strip of a tresor synced to a custom folder: adds Use default location",
+  "_comment": "Right to left: name, icon, switch mirrored; hint line at the leading edge",
   "ui": {
-    "expandedTresorId": "Projects",
+    "mirrored": true,
+    "keyboard": true,
     "cursor": {
       "section": "rows",
-      "id": "Projects",
-      "part": "default"
+      "id": "Documents",
+      "part": "change"
     }
   }
 }

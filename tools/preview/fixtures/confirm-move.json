@@ -103,8 +103,8 @@
   "ui": {
     "cursor": {
       "section": "rows",
-      "id": "Documents"
-    },
-    "expandedTresorId": "Documents"
+      "id": "Documents",
+      "part": "change"
+    }
   }
 }

@@ -192,7 +192,7 @@ Item {
   // and is `armed` once that action finished, so the end of the settle
   // window only drops entries whose action is done.
   //   _daemonOpt: null | {running, owner, armed}
-  //   _tresorOpt: {tresorId: {pending, path, useDefault, owner, armed}}
+  //   _tresorOpt: {tresorId: {pending, path, owner, armed}}
   property var _daemonOpt: null
   property var _tresorOpt: ({})
 
@@ -665,11 +665,10 @@ Item {
 
   // Where an enabling or moving tresor will sync: the folder the action
   // named, else (enable without one) the remembered or default folder the
-  // helper picks (contracts §9), or the default for "use default"; "" for
-  // other actions.
+  // helper picks (contracts §9); "" for other actions.
   function _pendingFolder(opt, row) {
     if (opt.pending === "enabling") return str(opt.path) !== "" ? str(opt.path) : Model.rowTargetFolder(row)
-    if (opt.pending === "moving") return opt.useDefault ? str(row.defaultPath) : str(opt.path)
+    if (opt.pending === "moving") return str(opt.path)
     return ""
   }
 
@@ -684,8 +683,7 @@ Item {
     if (opt.pending === "disabling") return row.synced !== true
     if (opt.pending === "forgetting") return str(row.linkedPath) === ""
     if (opt.pending === "moving")
-      return row.synced === true
-        && (opt.useDefault ? row.usesDefaultPath === true : samePath(row.syncPath, opt.path))
+      return row.synced === true && samePath(row.syncPath, opt.path)
     return true
   }
 
@@ -696,8 +694,7 @@ Item {
     if (opt.daemon !== undefined) return running === opt.daemon
     if (opt.tresor) {
       const row = _findSnapshotTresor(opt.tresor.id)
-      return !!row && _tresorReached({ pending: opt.tresor.pending, path: str(opt.tresor.path),
-                                       useDefault: opt.tresor.useDefault === true }, row)
+      return !!row && _tresorReached({ pending: opt.tresor.pending, path: str(opt.tresor.path) }, row)
     }
     if (action.command === "logout" || action.command === "unlink") return !authenticated
     return false
@@ -738,7 +735,6 @@ Item {
       const next = {}
       for (const id in _tresorOpt) next[id] = _tresorOpt[id]
       next[opt.tresor.id] = { pending: opt.tresor.pending, path: str(opt.tresor.path),
-                              useDefault: opt.tresor.useDefault === true,
                               owner: action.id, armed: false }
       _tresorOpt = next
       _publishTresors()
@@ -1137,14 +1133,6 @@ Item {
     return _request({ command: "sync-move", target: id, needsKey: true, options: ["--path", folder],
                       args: { tresorId: id, path: folder },
                       opt: { tresor: { id: id, pending: "moving", path: folder } } })
-  }
-
-  function useDefaultLocation(tresorId) {
-    const id = str(tresorId)
-    if (id === "") return false
-    return _request({ command: "sync-move", target: id, needsKey: true, options: ["--default"],
-                      args: { tresorId: id, useDefault: true },
-                      opt: { tresor: { id: id, pending: "moving", useDefault: true } } })
   }
 
   function forgetFolder(tresorId) {

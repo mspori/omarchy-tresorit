@@ -75,14 +75,14 @@
     },
     {
       "id": "Archive",
-      "name": "Archive",
+      "name": "Q1\nReports",
       "rawName": "Archive",
       "owner": "user@example.com",
       "synced": false,
       "syncPath": "",
       "linkedPath": "",
       "linkedPathUsable": false,
-      "defaultPath": "/home/u/Tresorit/Archive",
+      "defaultPath": "",
       "usesDefaultPath": true,
       "transfer": {
         "status": "idle",
@@ -176,8 +176,9 @@
   "lastError": null,
   "notice": null,
   "pendingConfirmation": null,
-  "_comment": "Action strip of a synced tresor at the default location: open, change location",
+  "_comment": "\"Where should it sync?\" with no default folder (the sync root can't be used): only Choose a folder… and Cancel; a line break in the name shows as a space",
   "ui": {
-    "expandedTresorId": "Documents"
+    "askWhere": "Archive",
+    "width": 370
   }
 }

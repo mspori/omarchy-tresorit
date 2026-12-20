@@ -11,7 +11,9 @@
 # are notes and ignored. An optional "ui" object holds hints for the panel:
 #   tab               -> PanelContent.initialTab ("tresors" | "activity")
 #   cursor            -> PanelContent.previewCursor ({"section": "rows", "index": 1})
-#   expandedTresorId  -> PanelContent.expandedTresorId
+#   keyboard          -> PanelContent.previewKeyboard (true: the key hint line shows)
+#   askWhere          -> PanelContent.previewAskWhere (a tresor id: "where should it sync")
+#   mirrored          -> true: lay the content out right to left
 #   localNotice       -> PanelContent.localNotice ({messageKey, message, urgent})
 #   width             -> the content width in px (like --width, which wins)
 # A key FakeService or PanelContent doesn't have prints a warning and is
@@ -149,6 +151,7 @@ ShellRoot {
   property var content: null
   property int step: 0
   property real contentWidth: Style.space(380)
+  property bool mirrored: false
 
   FloatingWindow {
     id: win
@@ -168,6 +171,8 @@ ShellRoot {
 
       Item {
         id: host
+        LayoutMirroring.enabled: root.mirrored
+        LayoutMirroring.childrenInherit: true
         x: card.contentLeftInset
         y: card.contentTopInset
         width: root.contentWidth
@@ -209,6 +214,7 @@ ShellRoot {
     if (typeof ui !== "object") { warn("fixture \"ui\" is not an object (ignored)"); ui = {} }
     var requestedWidth = $width_js || ui.width
     if (requestedWidth) root.contentWidth = requestedWidth
+    root.mirrored = ui.mirrored === true
 
     var contentComponent = Qt.createComponent($content_url, Component.PreferSynchronous)
     if (contentComponent.status !== Component.Ready)
@@ -216,9 +222,10 @@ ShellRoot {
     root.content = contentComponent.createObject(host, { service: root.service, width: Qt.binding(function() { return root.contentWidth }) })
     if (!root.content) return fail("could not create PanelContent: " + contentComponent.errorString())
 
-    var hints = { tab: "initialTab", cursor: "previewCursor", expandedTresorId: "expandedTresorId", localNotice: "localNotice" }
+    var hints = { tab: "initialTab", cursor: "previewCursor", keyboard: "previewKeyboard", askWhere: "previewAskWhere",
+                  localNotice: "localNotice" }
     for (var hint in ui) {
-      if (hint === "width") continue
+      if (hint === "width" || hint === "mirrored") continue
       var prop = hints[hint]
       if (!prop) { warn("ui hint \"" + hint + "\" is not known to the harness (ignored)"); continue }
       if (!hasProperty(root.content, prop)) {

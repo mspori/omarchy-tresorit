@@ -155,12 +155,6 @@ QtObject {
     _confirm("move-folder", "sync-move", tresorId, path)
   }
 
-  function useDefaultLocation(tresorId) {
-    _log("useDefaultLocation", arguments)
-    var row = _row(tresorId)
-    _confirm("move-folder", "sync-move", tresorId, row ? row.defaultPath : "")
-  }
-
   function forgetFolder(tresorId) {
     _log("forgetFolder", arguments)
     _confirm("forget-folder", "forget", tresorId, "")

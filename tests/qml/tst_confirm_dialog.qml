@@ -201,16 +201,13 @@ TestCase {
     made.push(catcher)
     c.keyTarget = catcher
     catcher.forceActiveFocus()
-    c.showCursorAt({ section: "rows", id: "Photos" })
-    c.handleText(".", 0)
+    c.showCursorAt({ section: "rows", id: "Photos", part: "switch" })
     c.service.forgetFolder("Photos")
     Assert.ok(!catcher.activeFocus, "dialog took the focus")
     Assert.ok(c.dialog.activeFocus)
     c.handleClose()
     Assert.ok(catcher.activeFocus, "focus back on the catcher")
-    // `.` put the cursor on the strip's first action (T41); it stays there.
-    Assert.equal(at(c), "rows:Photos:open", "cursor where it was when the dialog opened")
-    Assert.equal(c.expandedTresorId, "Photos", "its actions still open")
+    Assert.equal(at(c), "rows:Photos:switch", "cursor where it was when the dialog opened")
 
     c.showCursorAt({ section: "footer", id: "account" })
     var footerPos = at(c)

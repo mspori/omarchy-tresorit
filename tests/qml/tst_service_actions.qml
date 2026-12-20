@@ -104,7 +104,6 @@ TestCase {
       function () { return service.enableSync("Photos", "/home/u/Pictures") },
       function () { return service.disableSync("Documents") },
       function () { return service.moveSync("Documents", "/home/u/Docs") },
-      function () { return service.useDefaultLocation("Documents") },
       function () { return service.forgetFolder("Photos") },
       function () { return service.signOut() },
       function () { return service.unlinkDevice() },
@@ -123,7 +122,6 @@ TestCase {
             ["sync-enable", "--account-key", key, "--path", "/home/u/Pictures", "--", "Photos"],
             ["sync-disable", "--", "Documents"],
             ["sync-move", "--account-key", key, "--path", "/home/u/Docs", "--", "Documents"],
-            ["sync-move", "--account-key", key, "--default", "--", "Documents"],
             ["forget", "--account-key", key, "--", "Photos"],
             ["logout"],
             ["unlink", "--account-key", key],
@@ -169,7 +167,6 @@ TestCase {
       var needKey = [
         function () { return service.enableSync("Photos") },
         function () { return service.moveSync("Photos", "/home/u/Pictures") },
-        function () { return service.useDefaultLocation("Photos") },
         function () { return service.forgetFolder("Photos") },
         function () { return service.unlinkDevice() }
       ]
@@ -270,12 +267,12 @@ TestCase {
     })
   }
 
-  function test_move_and_default_are_one_action(done) {
+  function test_two_moves_are_one_action(done) {
     var log = newLog()
     makeService({ helperCommand: fake(log, { status: "idle.json" }, { delays: { "sync-move": 0.3 } }) })
     waitFor(loaded, done, function () {
       Assert.equal(service.moveSync("Documents", "/home/u/Docs"), true)
-      Assert.equal(service.useDefaultLocation("Documents"), false, "same command and tresor")
+      Assert.equal(service.moveSync("Documents", "/home/u/Other"), false, "same command and tresor")
       Assert.equal(service.notice.messageKey, "action.waitForChange")
       waitFor(idle, done, function () {
         readLog(log, done, function (runs) {
@@ -501,11 +498,11 @@ TestCase {
     var log = newLog()
     makeService({ helperCommand: fake(log, { status: "idle.json" }), settleFirstMs: 50 })
     waitFor(loaded, done, function () {
-      // Documents already uses the default location: useDefaultLocation is
+      // Documents already syncs to its default folder: a move there is
       // reached at the first snapshot after it finished.
-      service.useDefaultLocation("Documents")
+      service.moveSync("Documents", "/home/u/Tresorit/Documents")
       Assert.equal(row("Documents").pending, "moving")
-      Assert.equal(row("Documents").pendingPath, "/home/u/Tresorit/Documents", "use default: the default folder")
+      Assert.equal(row("Documents").pendingPath, "/home/u/Tresorit/Documents", "the chosen folder")
       waitFor(function () { return idle() && row("Documents").pending === "" }, done, function () {
         Assert.equal(row("Documents").pendingPath, "", "cleared with pending")
         service.moveSync("Documents", "/home/u/Docs")

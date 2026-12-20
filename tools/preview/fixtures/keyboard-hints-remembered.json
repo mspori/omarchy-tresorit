@@ -176,8 +176,13 @@
   "lastError": null,
   "notice": null,
   "pendingConfirmation": null,
-  "_comment": "Action strip of a tresor that stopped syncing but whose folder is remembered: sync back there first, custom folder, open, forget",
+  "_comment": "Keyboard on a remembered row's name: Space sync, Enter open, F forget, R refresh",
   "ui": {
-    "expandedTresorId": "Old Backups"
+    "keyboard": true,
+    "cursor": {
+      "section": "rows",
+      "id": "Old Backups",
+      "part": "main"
+    }
   }
 }

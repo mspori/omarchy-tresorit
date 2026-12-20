@@ -275,7 +275,6 @@ TestCase {
 
   function test_restore_focus_after_cancel(done) {
     var c = make("exit 1")
-    c.setExpanded("Work")
     c.showCursorAt({ section: "rows", id: "Work", part: "change" })
     Assert.equal(at(c), "rows:Work:change")
     Assert.ok(c.requestPicker("Work"))
@@ -283,27 +282,51 @@ TestCase {
     c.reset()
     waitFor(function() { return fin.length === 1 }, done, function() {
       c.restoreFocus("Work")
-      Assert.equal(c.expandedTresorId, "Work")
-      Assert.equal(at(c), "rows:Work:change", "back on the button that asked")
+      Assert.equal(at(c), "rows:Work:change", "back on the icon that asked")
       done()
     })
   }
 
   function test_restore_focus_after_enable(done) {
     var c = make("printf '%s\\n' /home/u/Archive")
-    c.setExpanded("Archive")
-    c.showCursorAt({ section: "rows", id: "Archive", part: "custom" })
-    Assert.equal(at(c), "rows:Archive:custom")
+    c.showCursorAt({ section: "rows", id: "Archive", part: "switch" })
     Assert.ok(c.requestPicker("Archive"))
     waitFor(function() { return fin.length === 1 }, done, function() {
       c.reset()
       c.restoreFocus("Archive")
-      // Enabling moved the row to SYNCED: its strip stays closed and the
-      // cursor lands on the row.
-      Assert.equal(c.expandedTresorId, "")
-      Assert.equal(c.cursor.section, "rows")
-      Assert.equal(c.cursor.id, "Archive")
-      Assert.ok(["actions", "main"].indexOf(c.cursor.part) >= 0, at(c))
+      // Enabling moved the row to SYNCED; the cursor follows it.
+      Assert.deepEqual(names(c), ["enableSync(Archive,/home/u/Archive)"])
+      Assert.equal(at(c), "rows:Archive:switch")
+      done()
+    })
+  }
+
+  // The whole T62 flow from the keyboard: Space on a tresor that isn't on
+  // this device asks where; "Choose a folder…" opens the chooser, and the
+  // picked folder goes to enableSync.
+  function test_where_dialog_then_chooser(done) {
+    var c = make("printf '%s\\n' '/home/u/Picked'")
+    c.pickFolderRequested.connect(function(id) { c.requestPicker(id) })
+    c.showCursorAt({ section: "rows", id: "Archive", part: "main" })
+    c.handleActivate(0)  // Space
+    Assert.ok(c.askWhere.opened)
+    c.askWhere.chooseFolder()
+    Assert.ok(!c.askWhere.opened, "closed before the chooser opens")
+    Assert.ok(c.folderPicker.running)
+    waitFor(function() { return fin.length === 1 }, done, function() {
+      Assert.deepEqual(names(c), ["enableSync(Archive,/home/u/Picked)"])
+      done()
+    })
+  }
+
+  // "Change folder" (C) on a synced row: the chooser, then the move.
+  function test_change_key_runs_chooser(done) {
+    var c = make("printf '%s\\n' /home/u/Moved")
+    c.pickFolderRequested.connect(function(id) { c.requestPicker(id) })
+    c.showCursorAt({ section: "rows", id: "Documents" })
+    c.handleText("c", 0)
+    waitFor(function() { return fin.length === 1 }, done, function() {
+      Assert.deepEqual(names(c), ["moveSync(Documents,/home/u/Moved)"])
       done()
     })
   }

@@ -6,8 +6,11 @@ import qs.Commons as Commons
 import qs.Ui
 import "../Model.js" as Model
 
-// The Tresors tab (contracts §12): SYNCED, then AVAILABLE, one row per
-// tresor with a switch that syncs it to the default folder in one click.
+// The Tresors tab (contracts §12, T62): SYNCED, then AVAILABLE, one row per
+// tresor with a switch and at most one icon (change or forget folder).
+// Turning on a tresor that isn't on this device asks where it should sync
+// first (host.askWhereToSync); one with a remembered folder that is still
+// there syncs back to it in one click.
 //
 // Row identity: the Repeater runs over a ListModel holding only tresor ids,
 // reconciled by id on every snapshot (as v1's reconcileTresorRows did). A
@@ -31,8 +34,6 @@ Item {
   property color urgent: Commons.Color.urgent
   property color dim: Qt.darker(foreground, 1.55)
   property string fontFamily: Style.font.family
-  // The row whose action strip is open; set it through host.setExpanded().
-  property string expandedTresorId: ""
 
   readonly property string home: Quickshell.env("HOME") || ""
   readonly property bool running: !!service && service.running === true
@@ -47,20 +48,17 @@ Item {
     for (var i = 0; i < rows.length; i++) map["id:" + String(rows[i].id)] = i
     return map
   }
-  // A row's parts don't depend on `pending`, so a row keeps them while an
-  // action runs and the cursor stays on its switch (handoff T36 review).
-  // The expanded row's action strip is a second line (Cursor.js `actions`).
+  // Parts in drawn order: name, icon, switch. A disabled icon stays a part,
+  // so a row keeps its parts while an action runs and the cursor stays put
+  // (handoff T36 review); its tooltip says why it can't be used.
   readonly property var cursorItems: rows.map(function(row) {
-    var item = { id: String(row.id), kind: "tresor", parts: root.partsFor(row) }
-    if (expandedTresorId !== "" && String(row.id) === expandedTresorId) {
-      var actions = Model.tresorActions(row, root.running)
-      if (actions.length > 0) item.actions = actions
-    }
-    return item
+    return { id: String(row.id), kind: "tresor", parts: root.partsFor(row) }
   })
 
   function partsFor(row) {
-    var parts = ["main", "actions"]
+    var parts = ["main"]
+    var icon = Model.rowIcon(row, root.running).action
+    if (icon !== "") parts.push(icon)
     if (Model.rowSwitch(row, root.running).visible) parts.push("switch")
     return parts
   }
@@ -78,67 +76,54 @@ Item {
   // ---------------------------------------------------------------------
   // What the row does
 
-  // Click or Enter on the row's main part (contracts §12): a synced tresor
-  // opens its folder; an available one opens or closes its action strip,
-  // as the ⋯ button does. It never starts syncing (Space and the switch do
-  // that) and never opens a folder that isn't syncing. Nothing while an
-  // action on the row is under way.
+  // Click or Enter on the row's name: opens its folder when there is one
+  // (synced, or a remembered folder that is still there). It never starts
+  // syncing (Space and the switch do that) and never opens a folder that
+  // isn't there. Nothing while an action on the row is under way.
   function activateMain(row) {
     if (!row || !service || Model.rowPending(row) !== "") return
-    if (row.synced === true) service.openTresor(row.id)
-    else toggleActions(row.id)
+    if (Model.rowOpenable(row)) service.openTresor(row.id)
   }
 
-  // The switch: on = enableSync (remembered or default folder), off =
-  // disableSync. Ignored while it can't be used (daemon stopped, pending,
-  // not allowed for this tresor).
+  // The switch: off = disableSync; on = enableSync to the remembered folder
+  // in one click, or, when the default location would be used, the "where
+  // should it sync" dialog first. Ignored while it can't be used (daemon
+  // stopped, pending, not allowed for this tresor).
   function toggleSync(row) {
     if (!row || !service || !Model.rowSwitch(row, running).enabled) return
     if (row.synced === true) service.disableSync(row.id)
+    else if (Model.rowAsksWhere(row) && host && typeof host.askWhereToSync === "function") host.askWhereToSync(row.id)
     else service.enableSync(row.id)
   }
 
-  // The ⋯ button: opens or closes the row's action strip (T41).
-  function toggleActions(id) {
-    if (!host) return
-    host.setExpanded(expandedTresorId === String(id) ? "" : id)
-  }
-
-  // An action from the row's strip (ui/TresorActions.qml). Only one that
-  // still applies runs: the row may have changed since the strip was drawn.
-  // Syncing closes the strip, since the row moves to SYNCED; the others
-  // leave it open, so a cancelled confirmation or folder picker returns to
-  // it, and it shows what applies afterwards.
-  function runAction(row, action) {
-    if (!row || !service) return
-    if (Model.tresorActions(row, running).indexOf(action) < 0) return
-    var id = row.id
-    switch (action) {
-    case "open": service.openTresor(id); return
-    case "custom":
-    case "change":
-      if (host) host.pickFolder(id)
-      return
+  // The row's icon ("change" or "forget"), by click, Enter on it, or its
+  // key (C, F). Only when the row shows that icon and it can be used now.
+  // Returns whether it ran.
+  function runIcon(row, action) {
+    if (!row || !service) return false
+    var icon = Model.rowIcon(row, running)
+    if (icon.action === "" || icon.action !== action || !icon.enabled) return false
+    if (action === "change") {
+      if (host) host.pickFolder(row.id)
+    } else {
+      service.forgetFolder(row.id)
     }
-    if (action === "sync" || action === "syncDefault") {
-      if (host && expandedTresorId === String(id)) host.setExpanded("")
-      if (action === "sync") service.enableSync(id)
-      else service.enableSync(id, String(row.defaultPath))
-    } else if (action === "default") service.useDefaultLocation(id)
-    else if (action === "forget") service.forgetFolder(id)
+    return true
   }
 
-  // Enter/Space from the panel cursor. On the ⋯ button both open or close
-  // the strip; elsewhere on the row's own line Space (how.toggle) flips the
-  // switch and Enter does what the part does. In the action strip both run
-  // the focused action, as on a button.
+  // A plugin key on a row: "change" (C) or "forget" (F).
+  function keyAction(id, action) {
+    return runIcon(rowById(id), action)
+  }
+
+  // Enter/Space from the panel cursor. Space (how.toggle) flips the switch
+  // wherever the cursor is on the row; Enter does what the focused part does.
   function activate(target, how) {
     var row = rowById(target.id)
     if (!row) return
-    if (target.inActions) runAction(row, target.part)
-    else if (target.part === "actions") toggleActions(row.id)
-    else if ((how && how.toggle) || target.part === "switch") toggleSync(row)
-    else activateMain(row)
+    if ((how && how.toggle) || target.part === "switch") toggleSync(row)
+    else if (target.part === "main") activateMain(row)
+    else runIcon(row, target.part)
   }
 
   // Must return a laid-out item (PanelContent's slot contract): rows are
@@ -250,7 +235,6 @@ Item {
           running: root.running
           home: root.home
           cursorPart: entry.cursorPart
-          expanded: root.expandedTresorId !== "" && root.expandedTresorId === entry.stableId
           foreground: root.foreground
           urgent: root.urgent
           dim: root.dim
@@ -264,49 +248,7 @@ Item {
             if (root.host) root.host.pointAt("rows", entry.stableId, part)
           }
           onSwitchToggled: root.toggleSync(entry.row)
-          onActionsRequested: function(id) { root.toggleActions(id) }
-        }
-
-        // The action strip: open while the row is expanded. Its height
-        // animates (ease-out, 180 ms open, 120 ms close); it is clipped
-        // meanwhile and gone once closed.
-        Item {
-          id: stripArea
-          readonly property bool open: rowItem.expanded && entry.row !== null
-          width: entry.width
-          height: open ? strip.implicitHeight : 0
-          visible: height > 0
-          clip: true
-          // Keeps the opening strip in view as it grows (host.reveal()).
-          onHeightChanged: if (open && height > 0 && root.host && typeof root.host.reveal === "function") root.host.reveal(entry)
-
-          Behavior on height {
-            NumberAnimation {
-              duration: stripArea.open ? Style.duration(180) : Style.duration(120)
-              easing.type: Easing.OutCubic
-            }
-          }
-
-          TresorActions {
-            id: strip
-            objectName: "tresorActions"
-            width: parent.width
-            // Kept while it closes, so it doesn't empty mid-animation.
-            row: entry.row
-            strings: root.strings
-            running: root.running
-            home: root.home
-            indent: rowItem.textInset
-            cursorPart: stripArea.open && entry.cursorPart !== ""
-              && ["main", "actions", "switch"].indexOf(entry.cursorPart) < 0 ? entry.cursorPart : ""
-            foreground: root.foreground
-            dim: root.dim
-            fontFamily: root.fontFamily
-            onTriggered: function(action) { root.runAction(entry.row, action) }
-            onHovered: function(action) {
-              if (root.host) root.host.pointAt("rows", entry.stableId, action)
-            }
-          }
+          onIconClicked: function(action) { root.runIcon(entry.row, action) }
         }
       }
     }

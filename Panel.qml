@@ -62,7 +62,7 @@ Panel {
     if (panel.loadedContent) panel.loadedContent.forceActiveFocus()
   }
 
-  // On open: no cursor, nothing expanded, top of the list (as v1 did), or,
+  // On open: no cursor, no key hints, top of the list (as v1 did), or,
   // back from the folder chooser, the cursor where it was. The Service
   // refreshes on its own when panelOpen turns true.
   onOpenedChanged: if (opened) {

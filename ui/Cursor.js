@@ -13,9 +13,8 @@
 //       { id: "tabs", items: [
 //           { id: "tabs", parts: ["tresors", "activity"], current: "activity" } ] },
 //       { id: "rows", items: [
-//           { id: "t1", kind: "tresor", parts: ["main", "actions", "switch"],
-//             actions: ["open", "change", "default", "forget"] },
-//           { id: "t2", kind: "tresor", parts: ["main", "actions", "switch"] } ] },
+//           { id: "t1", kind: "tresor", parts: ["main", "change", "switch"] },
+//           { id: "t2", kind: "tresor", parts: ["main", "switch"] } ] },
 //       { id: "footer", items: [
 //           { id: "footer", parts: ["openApp", "signOut", "unlink"] } ] }
 //     ]
@@ -39,32 +38,26 @@
 //   - `current` (optional) is the part to land on when focus arrives at the
 //     item's line without a part of its own: the selected tab, for example.
 //     Defaults to the first part.
-//   - `actions` (optional) is the action strip of an expanded row: a second
-//     line under the item, focused with Down from the item's own line. Its
-//     ids must not repeat a part id of the same item. Leave it out (or empty)
-//     while the row is collapsed.
 //   - `kind` (optional) is passed through by activate(); it defaults to the
 //     section id.
 //
 // Position
 //   { section, index, id, part }
 //   section/index locate the item, id is its identity, part is the focused
-//   control: one of the item's parts, or an action id when focus is in the
-//   expanded action strip. Positions returned here always have all four;
+//   control: one of the item's parts. Positions returned here always have all four;
 //   positions handed in may lack id (then index is used) or part.
 //   A layout with nothing focusable gives null; every function accepts null
 //   for pos and treats it as "no cursor yet".
 //
 // Navigation
-//   - Up/Down (dy) walks the visible lines: an item's own line, then its
-//     action strip if expanded, then the next item, then the first item of
+//   - Up/Down (dy) walks the items: the next item, then the first item of
 //     the next non-empty section. At the top and bottom it stays put (no
 //     wrap-around).
 //   - Moving to another line keeps the same part id when the target line has
 //     it (switch -> switch down a list of tresors), otherwise lands on the
 //     target item's `current` part if that line has it, else on the line's
 //     first part.
-//   - Left/Right (dx) moves between the parts of the current line and stops
+//   - Left/Right (dx) moves between the parts of the current item and stops
 //     at either end.
 //
 // Right-to-left
@@ -84,7 +77,7 @@
 //   (by SECTIONS order), else the nearest below. The setup section is the
 //   exception: when it goes (the daemon started, sign-in finished), focus
 //   moves down to the content (rows or files), else the nearest section
-//   below, else above. A part that no longer exists (row collapsed, switch
+//   below, else above. A part that no longer exists (an icon or switch
 //   hidden) falls back to the item's `current` part, else its first part.
 
 var SECTIONS = ["header", "setup", "tabs", "rows", "files", "footer"]
@@ -128,29 +121,14 @@ function _parts(item) {
   return item && item.parts && item.parts.length > 0 ? item.parts : ["main"]
 }
 
-function _actions(item) {
-  return item && item.actions && item.actions.length > 0 ? item.actions : []
+function _hasPart(item, part) {
+  return _parts(item).indexOf(part) >= 0
 }
 
-// The item's lines, top to bottom: its own parts, then its action strip.
-function _lines(item) {
-  var lines = [_parts(item)]
-  var actions = _actions(item)
-  if (actions.length > 0) lines.push(actions)
-  return lines
-}
-
-function _lineOf(item, part) {
-  var lines = _lines(item)
-  for (var i = 0; i < lines.length; i++) {
-    if (lines[i].indexOf(part) >= 0) return i
-  }
-  return -1
-}
-
-// The part to land on when arriving at `line` of `item` without a part.
-function _entry(item, line) {
-  return item && item.current !== undefined && line.indexOf(item.current) >= 0 ? item.current : line[0]
+// The part to land on when arriving at `item` without a part.
+function _entry(item) {
+  var parts = _parts(item)
+  return item && item.current !== undefined && parts.indexOf(item.current) >= 0 ? item.current : parts[0]
 }
 
 function _make(section, k, part) {
@@ -217,8 +195,7 @@ function _fallbackSection(sections, id) {
 function first(layout) {
   var sections = _sections(layout)
   if (sections.length === 0) return null
-  var item = sections[0].entries[0].item
-  return _make(sections[0], 0, _entry(item, _parts(item)))
+  return _make(sections[0], 0, _entry(sections[0].entries[0].item))
 }
 
 // normalize() with the section list already built: { si, k, part } or null.
@@ -231,13 +208,11 @@ function _locate(pos, sections) {
     // Coming from below lands on the last item, from above on the first.
     var fromBelow = SECTIONS.indexOf(section.id) < SECTIONS.indexOf(pos.section)
     var k = fromBelow ? section.entries.length - 1 : 0
-    var lines = _lines(section.entries[k].item)
-    var line = fromBelow ? lines[lines.length - 1] : lines[0]
-    return { si: si, k: k, part: _entry(section.entries[k].item, line) }
+    return { si: si, k: k, part: _entry(section.entries[k].item) }
   }
   var kk = _find(sections[si], pos)
   var item = sections[si].entries[kk].item
-  var part = _lineOf(item, pos.part) >= 0 ? pos.part : _entry(item, _parts(item))
+  var part = _hasPart(item, pos.part) ? pos.part : _entry(item)
   return { si: si, k: kk, part: part }
 }
 
@@ -249,24 +224,18 @@ function normalize(pos, layout) {
   return _make(sections[at.si], at.k, at.part)
 }
 
-// The line after (dy > 0) or before (dy < 0) the position's line:
-// { si, k, line } or null at the ends.
-function _stepLine(sections, si, k, line, dy) {
+// The item after (dy > 0) or before (dy < 0) the position's item:
+// { si, k } or null at the ends.
+function _step(sections, si, k, dy) {
   var entries = sections[si].entries
-  var lines = _lines(entries[k].item)
   if (dy > 0) {
-    if (line + 1 < lines.length) return { si: si, k: k, line: line + 1 }
-    if (k + 1 < entries.length) return { si: si, k: k + 1, line: 0 }
-    if (si + 1 < sections.length) return { si: si + 1, k: 0, line: 0 }
+    if (k + 1 < entries.length) return { si: si, k: k + 1 }
+    if (si + 1 < sections.length) return { si: si + 1, k: 0 }
     return null
   }
-  if (line > 0) return { si: si, k: k, line: line - 1 }
-  var prev = null
-  if (k > 0) prev = { si: si, k: k - 1 }
-  else if (si > 0) prev = { si: si - 1, k: sections[si - 1].entries.length - 1 }
-  if (!prev) return null
-  prev.line = _lines(sections[prev.si].entries[prev.k].item).length - 1
-  return prev
+  if (k > 0) return { si: si, k: k - 1 }
+  if (si > 0) return { si: si - 1, k: sections[si - 1].entries.length - 1 }
+  return null
 }
 
 function move(pos, layout, dx, dy) {
@@ -282,30 +251,27 @@ function move(pos, layout, dx, dy) {
 
   var vsteps = Math.abs(dy | 0)
   for (var v = 0; v < vsteps; v++) {
-    var line = _lineOf(sections[si].entries[k].item, part)
-    var next = _stepLine(sections, si, k, line, dy > 0 ? 1 : -1)
+    var next = _step(sections, si, k, dy > 0 ? 1 : -1)
     if (!next) break
     var target = sections[next.si].entries[next.k].item
-    var targetLine = _lines(target)[next.line]
     si = next.si
     k = next.k
-    part = targetLine.indexOf(part) >= 0 ? part : _entry(target, targetLine)
+    part = _hasPart(target, part) ? part : _entry(target)
   }
 
   var step = dx | 0
   if (step !== 0) {
     if (layout && layout.rtl) step = -step
-    var item = sections[si].entries[k].item
-    var row = _lines(item)[_lineOf(item, part)]
-    part = row[_clamp(row.indexOf(part) + step, 0, row.length - 1)]
+    var parts = _parts(sections[si].entries[k].item)
+    part = parts[_clamp(parts.indexOf(part) + step, 0, parts.length - 1)]
   }
 
   return _make(sections[si], k, part)
 }
 
 // What activating the focused control means: { kind, section, id, index,
-// part, inActions }. inActions is true when part is an action-strip id.
-// The panel decides what to do with it (open, enable sync, toggle, ...).
+// part }. The panel decides what to do with it (open, enable sync, toggle,
+// ...).
 function activate(pos, layout) {
   if (!pos) return null
   var sections = _sections(layout)
@@ -319,8 +285,7 @@ function activate(pos, layout) {
     section: cur.section,
     id: cur.id,
     index: cur.index,
-    part: cur.part,
-    inActions: _lineOf(item, cur.part) > 0
+    part: cur.part
   }
 }
 

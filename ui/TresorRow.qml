@@ -6,15 +6,18 @@ import qs.Commons as Commons
 import qs.Ui
 import "../Model.js" as Model
 
-// One tresor in the Tresors tab (contracts §12):
+// One tresor in the Tresors tab (contracts §12, T62):
 //
-//   [glyph] Name                      [⋯] (switch)
+//   [glyph] Name                      [icon] (switch)
 //           ~/Tresorit/Name · Up to date
 //
-// The main area (glyph and text) is the clickable part; the actions button
-// and the switch take their own clicks, so nothing here depends on how wide
-// the controls are, and a right-to-left layout mirrors it with the rest. The row only reports what happened: ui/TresorList.qml
-// decides what a click or a toggle does.
+// The icon is the row's one action besides the switch (Model.rowIcon):
+// "Change folder" on a synced row, "Forget folder" on a remembered one,
+// none on a tresor that isn't on this device. The main area (glyph and
+// text) is the clickable part; the icon and the switch take their own
+// clicks, so nothing here depends on how wide the controls are, and a
+// right-to-left layout mirrors it with the rest. The row only reports what
+// happened: ui/TresorList.qml decides what a click or a toggle does.
 CursorSurface {
   id: root
 
@@ -24,10 +27,8 @@ CursorSurface {
   property bool running: false
   property string home: ""
   // Which of this row's cursor parts has the panel cursor: "main",
-  // "actions", "switch", or "" when the cursor is elsewhere.
+  // "change" or "forget" (the icon), "switch", or "" when it is elsewhere.
   property string cursorPart: ""
-  // The row's action strip (T41) is open.
-  property bool expanded: false
   property color urgent: Commons.Color.urgent
   property color dim: Qt.darker(foreground, 1.55)
   property string fontFamily: Style.font.family
@@ -36,10 +37,11 @@ CursorSurface {
   signal mainClicked()
   // The pointer moved over the main area (for host.hoverAt()).
   signal mainHovered(var item, var mouse)
-  // The pointer entered the actions button or the switch (for host.pointAt()).
+  // The pointer entered the icon or the switch (for host.pointAt()).
   signal partHovered(string part)
   signal switchToggled()
-  signal actionsRequested(string id)
+  // The icon was clicked: "change" or "forget".
+  signal iconClicked(string action)
 
   readonly property string tresorId: row ? String(row.id) : ""
   readonly property bool pending: Model.rowPending(row) !== ""
@@ -56,16 +58,39 @@ CursorSurface {
     if (row.linkedPath && row.linkedPathUsable === true) return String(row.linkedPath)
     return String(row.defaultPath || "")
   }
-  // The switch's tooltip: what it will do, or why it can't (not while an
-  // action runs: then what is under way, as the meta line says).
+  readonly property var icon: Model.rowIcon(row, running)
+
+  // A reason from Model.rowSwitchReason / rowIcon in words: while an action
+  // runs, what is under way, as the meta line says.
+  function reasonText(reason) {
+    if (!root.strings) return ""
+    if (reason === "pending") return meta.status || ""
+    if (reason === "paused") return root.strings.t("tresor.paused")
+    if (reason === "cantChange") return root.strings.t("tresor.cantChange")
+    return ""
+  }
+
+  // The switch's tooltip: what it will do and its key, or why it can't.
   readonly property string switchTip: {
     if (!root.strings || !row) return ""
-    if (syncSwitch.busy) return meta.status || ""
-    if (!syncSwitch.enabled) {
-      return running ? root.strings.t("tresor.cantChange") : root.strings.t("tresor.paused")
-    }
-    if (syncSwitch.checked) return root.strings.t("tresor.stopSyncing")
-    return targetFolder !== "" ? root.strings.t("tresor.syncTo").arg(Model.shortPath(targetFolder, home)) : ""
+    var why = Model.rowSwitchReason(row, running)
+    if (why !== "") return reasonText(why)
+    var what = ""
+    if (syncSwitch.checked) what = root.strings.t("tresor.stopSyncing")
+    else if (Model.rowAsksWhere(row)) what = root.strings.t("tresor.startSyncing")
+    else what = targetFolder !== "" ? root.strings.t("tresor.syncTo").arg(Model.shortPath(targetFolder, home)) : ""
+    // One pass (Model.fillPlaceholders): `what` may hold a folder path with
+    // "%1" or "%2" in it, which chained .arg() calls would fill again.
+    return what === "" ? "" : Model.fillPlaceholders(root.strings.t("tresor.withKey"), [what, root.strings.t("action.key.space")])
+  }
+  // The icon's tooltip: its action and key ("Change folder (C)"), or the
+  // action and why it can't be used ("Change folder: Tresorit is paused").
+  readonly property string iconTip: {
+    if (!root.strings || icon.action === "") return ""
+    var name = icon.action === "change" ? root.strings.t("tresor.changeFolder") : root.strings.t("tresor.forgetFolder")
+    if (!icon.enabled) return Model.fillPlaceholders(root.strings.t("tresor.withReason"), [name, reasonText(icon.reason)])
+    return Model.fillPlaceholders(root.strings.t("tresor.withKey"),
+      [name, root.strings.t(icon.action === "change" ? "action.key.c" : "action.key.f")])
   }
   // The meta line's status after the location, in tresor.meta's own words
   // and order ("%1 · %2" with an empty location: " · Up to date"), so the
@@ -73,12 +98,7 @@ CursorSurface {
   readonly property string metaStatusPart: !root.strings || meta.location === "" || meta.status === "" ? ""
     : root.strings.t("tresor.meta").arg("").arg(meta.status)
 
-  // Where the name starts, from the row's leading edge: the action strip
-  // lines its labels up with it.
-  readonly property real textInset: content.anchors.leftMargin + glyph.implicitWidth + mainRow.spacing
-
   hasCursor: cursorPart === "main"
-  current: expanded
   readonly property int verticalPadding: Style.spacing.controlPaddingY
   implicitHeight: content.implicitHeight + verticalPadding * 2
 
@@ -108,7 +128,8 @@ CursorSurface {
         anchors.topMargin: -root.verticalPadding
         anchors.bottomMargin: -root.verticalPadding
         hoverEnabled: true
-        cursorShape: Qt.PointingHandCursor
+        // A hand only where a click does something (opens the folder).
+        cursorShape: Model.rowOpenable(root.row) && !root.pending ? Qt.PointingHandCursor : Qt.ArrowCursor
         onPositionChanged: function(mouse) { root.mainHovered(mainMouse, mouse) }
         onClicked: root.mainClicked()
       }
@@ -170,7 +191,8 @@ CursorSurface {
           PlainText {
             objectName: "tresorRowName"
             Layout.fillWidth: true
-            text: root.row ? String(root.row.name || "") : ""
+            // On one line: a line break in a name becomes a space.
+            text: root.row ? Model.oneLine(root.row.name) : ""
             color: root.foreground
             font.family: root.fontFamily
             font.pixelSize: Style.font.body
@@ -236,17 +258,26 @@ CursorSurface {
       }
     }
 
+    // Sized and coloured like the built-in panels' row actions (Bluetooth's
+    // forget). It stays hoverable while it can't be used, so its tooltip
+    // can say why; the glyph dims then and the list ignores the click.
     PanelActionButton {
-      id: actionsButton
-      objectName: "tresorRowActions"
+      id: iconButton
+      objectName: "tresorRowIcon"
+      readonly property string action: root.icon.action
       Layout.alignment: Qt.AlignVCenter
-      iconText: "⋯"
-      tooltipText: root.strings ? root.strings.t("tresor.moreActions") : ""
-      hasCursor: root.cursorPart === "actions"
-      foreground: root.foreground
+      visible: action !== ""
+      // md-folder_edit_outline, md-close_circle (Bluetooth's forget).
+      iconText: action === "change" ? "\u{F0DCE}" : "\u{F0159}"
+      tooltipText: root.iconTip
+      hasCursor: root.cursorPart !== "" && root.cursorPart === action
+      foreground: root.icon.enabled ? root.foreground : Qt.darker(root.foreground, 2.0)
+      hoverColor: root.icon.enabled ? root.foreground : Qt.darker(root.foreground, 2.0)
       fontFamily: root.fontFamily
-      onHovered: function(on) { if (on) root.partHovered("actions") }
-      onClicked: root.actionsRequested(root.tresorId)
+      onHovered: function(on) { if (on) root.partHovered(iconButton.action) }
+      onClicked: root.iconClicked(iconButton.action)
+      Accessible.role: Accessible.Button
+      Accessible.name: root.iconTip
     }
 
     ToggleSwitch {

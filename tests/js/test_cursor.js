@@ -1,8 +1,7 @@
 const assert = require("node:assert/strict")
 const Cursor = require("../../ui/Cursor.js")
 
-const ROW_PARTS = ["main", "actions", "switch"]
-const ACTIONS = ["open", "change", "default", "forget"]
+const ROW_PARTS = ["main", "change", "switch"]
 
 function tresor(id, extra) {
   return Object.assign({ id: id, kind: "tresor", parts: ROW_PARTS }, extra || {})
@@ -91,7 +90,7 @@ assert.deepEqual(pick(Cursor.move(Cursor.first(L), L, 0, 99)), ["footer", "foote
 {
   let p = at("rows", "b", "main")
   p = Cursor.move(p, L, 1, 0)
-  assert.equal(p.part, "actions")
+  assert.equal(p.part, "change")
   p = Cursor.move(p, L, 1, 0)
   assert.equal(p.part, "switch")
   p = Cursor.move(p, L, 1, 0)
@@ -119,11 +118,11 @@ assert.deepEqual(pick(Cursor.move(Cursor.first(L), L, 0, 99)), ["footer", "foote
   const R = panel(rows3, { rtl: true })
   let p = at("rows", "a", "main")
   p = Cursor.move(p, R, -1, 0) // left on screen = forward when mirrored
-  assert.equal(p.part, "actions")
+  assert.equal(p.part, "change")
   p = Cursor.move(p, R, -1, 0)
   assert.equal(p.part, "switch")
   p = Cursor.move(p, R, 1, 0)
-  assert.equal(p.part, "actions")
+  assert.equal(p.part, "change")
   p = Cursor.move(p, R, 1, 0)
   p = Cursor.move(p, R, 1, 0)
   assert.equal(p.part, "main")
@@ -131,35 +130,16 @@ assert.deepEqual(pick(Cursor.move(Cursor.first(L), L, 0, 99)), ["footer", "foote
   assert.deepEqual(pick(Cursor.move(at("rows", "a", "switch"), R, 0, 1)), ["rows", "b", "switch"])
 }
 
-// --- Expanded row: action strip is a sub-line -------------------------------
+// --- Rows with different parts (T62: icon only on some rows) ---------------
 {
-  const X = panel([tresor("a"), tresor("b", { actions: ACTIONS }), tresor("c")])
-  let p = at("rows", "b", "actions")
-  p = Cursor.move(p, X, 0, 1)
-  assert.deepEqual(pick(p), ["rows", "b", "open"])
-  p = Cursor.move(p, X, 1, 0)
-  assert.equal(p.part, "change")
-  p = walk(p, X, [[1, 0], [1, 0], [1, 0], [1, 0]])
-  assert.equal(p.part, "forget")
-  assert.equal(Cursor.activate(p, X).inActions, true)
-  // Down leaves the strip for the next row.
-  p = Cursor.move(p, X, 0, 1)
-  assert.deepEqual(pick(p), ["rows", "c", "main"])
-  // Up from the next row enters the strip, Up again returns to the row line.
-  p = Cursor.move(p, X, 0, -1)
-  assert.deepEqual(pick(p), ["rows", "b", "open"])
-  p = Cursor.move(p, X, 0, -1)
+  // b has no icon: change -> next row keeps "change" where it exists, else first part.
+  const X = panel([tresor("a"), tresor("b", { parts: ["main", "switch"] }), tresor("c")])
+  let p = Cursor.move(at("rows", "a", "change"), X, 0, 1)
   assert.deepEqual(pick(p), ["rows", "b", "main"])
-  p = Cursor.move(p, X, 0, -1)
-  assert.deepEqual(pick(p), ["rows", "a", "main"])
-
-  // Expanded last row: Up from the footer lands in the strip.
-  const Y = panel([tresor("a"), tresor("b", { actions: ACTIONS })])
-  assert.deepEqual(pick(Cursor.move(at("footer", "footer", "account"), Y, 0, -1)), ["rows", "b", "open"])
-
-  // Collapsing while focus is in the strip falls back to the row's first part.
-  const collapsed = Cursor.normalize(at("rows", "b", "change", 1), L)
-  assert.deepEqual(pick(collapsed), ["rows", "b", "main"])
+  p = Cursor.move(at("rows", "a", "switch"), X, 0, 2)
+  assert.deepEqual(pick(p), ["rows", "c", "switch"])
+  // The icon goes away (row stopped syncing): back to the first part.
+  assert.deepEqual(pick(Cursor.normalize(at("rows", "b", "change", 1), X)), ["rows", "b", "main"])
 }
 
 // --- Identity across data changes -------------------------------------------
@@ -213,23 +193,21 @@ assert.deepEqual(pick(Cursor.move(Cursor.first(L), L, 0, 99)), ["footer", "foote
   // Nothing above: fall to the nearest section below.
   const B = { sections: [{ id: "footer", items: [{ id: "footer", parts: ["openApp"] }] }] }
   assert.deepEqual(pick(Cursor.normalize(at("header", "hero", "switch"), B)), ["footer", "footer", "openApp"])
-  // Falling back from below onto an expanded row lands on its strip's first action.
-  const Y = {
-    sections: [{ id: "rows", items: [tresor("a"), tresor("b", { actions: ACTIONS })] }],
-  }
-  assert.deepEqual(pick(Cursor.normalize(at("footer", "footer", "openApp"), Y)), ["rows", "b", "open"])
+  // Falling back from below lands on the last row.
+  const Y = { sections: [{ id: "rows", items: [tresor("a"), tresor("b")] }] }
+  assert.deepEqual(pick(Cursor.normalize(at("footer", "footer", "openApp"), Y)), ["rows", "b", "main"])
 }
 
 // --- activate ---------------------------------------------------------------
 assert.deepEqual(Cursor.activate(at("rows", "b", "switch"), L),
-  { kind: "tresor", section: "rows", id: "b", index: 1, part: "switch", inActions: false })
+  { kind: "tresor", section: "rows", id: "b", index: 1, part: "switch" })
 assert.deepEqual(Cursor.activate(at("header", "hero", "main"), L),
-  { kind: "header", section: "header", id: "hero", index: 0, part: "main", inActions: false })
+  { kind: "header", section: "header", id: "hero", index: 0, part: "main" })
 // After a reorder, activate describes the item at its new place.
 assert.deepEqual(Cursor.activate(at("rows", "c", "main", 2), panel([tresor("c"), tresor("a")])).index, 0)
 
 // --- scrollTarget -----------------------------------------------------------
-assert.deepEqual(Cursor.scrollTarget(at("rows", "b", "open", 1)), { section: "rows", index: 1, id: "b" })
+assert.deepEqual(Cursor.scrollTarget(at("rows", "b", "change", 1)), { section: "rows", index: 1, id: "b" })
 assert.deepEqual(Cursor.scrollTarget(at("files", "f2", "main", 1)), { section: "files", index: 1, id: "f2" })
 assert.equal(Cursor.scrollTarget(at("header", "hero", "main", 0)), null)
 assert.equal(Cursor.scrollTarget(at("footer", "footer", "openApp", 0)), null)
@@ -237,7 +215,7 @@ assert.equal(Cursor.scrollTarget(null), null)
 
 // --- purity: inputs are not mutated -----------------------------------------
 {
-  const layout = panel([tresor("a"), tresor("b", { actions: ACTIONS })])
+  const layout = panel([tresor("a"), tresor("b", { parts: ["main", "switch"] })])
   const snapshot = JSON.stringify(layout)
   const pos = at("rows", "b", "main", 1)
   Cursor.move(pos, layout, 1, 1)

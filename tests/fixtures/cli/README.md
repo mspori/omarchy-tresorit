@@ -36,6 +36,10 @@ In `error-codes/` the slug is the error code instead (one file set per code).
 ## Scenarios
 
 `live/` is real output, captured with `tools/capture-fixtures.sh`.
+`live-transferring/` is the same kind of capture, redacted the same way,
+taken during the T50 live run while one file was uploading. It is the only
+real sample of the `transfers --files` progress column: a bare whole-number
+percent (`Tresor 15	file1.mkv	uploading	6` is 6 %; plain output prints `6%`).
 Redaction is **default-deny**: every cell is replaced unless it is CLI
 wording that its column allows. Output is decoded as UTF-8 with undecodable
 bytes replaced, and split into lines on `\n` only (a trailing `\r` is dropped
@@ -118,4 +122,5 @@ seen from the real CLI.
 | `drive-mounted` | status, tresors, transfers, transfers-files | `Drive mount path:	/home/u/TresoritDrive`. |
 | `markup-names` | status, tresors, transfers, transfers-files | tresor and file names containing HTML (`<img src=x>`, `<b>Bold</b>`, a link, `&` and quotes). They must be rendered as plain text. |
 | `many-tresors` | status, tresors, transfers, transfers-files | 40 tresors, every 4th one synced, mixed owners. |
+| `drive-errors` | `drive-mount-no-fuse` | `drive --mount` on a machine without FUSE 2, from the T50 live run (CLI 3.5.1303): exit 2, `UnexpectedError` / `unexpected error` / a trace starting `["AsyncAPILibraryNotFound",…`, and the CLI creates the mount folder first. The wording, exit code and trace are real; the porcelain layout in `.stdout` (tabs, trace on one line) is *assumed*. `.plain.txt` is the plain output as it was reported (labels padded with spaces, the trace wrapped onto a second line; the exact wrap point is reconstructed). Not a fake scenario. |
 | `error-codes` | one per code | one error output per CLI code in contracts.md §6, plus `CLITargetUserIsAlreadyTresorMemberInWrongState` (found in the binary). The `CLIInvalidTresorId` description is real; those for `CLICantSyncTresor` and `CLIInvalidTwoFactor` are strings from the binary matched to the code by guess; the others are *assumed*. |

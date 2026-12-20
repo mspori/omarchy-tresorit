@@ -3,7 +3,8 @@
 Each error the helper reports carries a `code` (the CLI's `CLI…` code or a
 `plugin.<name>` code), a `message_key` the UI translates through
 `i18n/en.json`, an English `message` fallback and a `detail` for logs (the
-trimmed raw description, a path, an unknown code). See contracts §6.
+trimmed raw description, a path, an unknown code, the first name of a CLI
+trace). See contracts §6. A raw trace is never the message.
 
 Keys follow contracts §6: `CLIInvalidTresorId` -> `error.cli.invalidTresorId`,
 `plugin.timeout` -> `error.plugin.timeout`. Unknown CLI codes map to
@@ -26,9 +27,11 @@ __all__ = [
     "PLUGIN_UNKNOWN",
     "PluginError",
     "all_message_keys",
+    "cli_error_detail",
     "cli_message_key",
     "from_cli_error",
     "lookup",
+    "trace_name",
     "trim_detail",
 ]
 
@@ -207,6 +210,10 @@ PLUGIN_ERRORS: dict[str, tuple[str, str]] = dict([
         "driveOverlapsTresor",
         "Tresorit Drive can't be inside your Tresorit folders or contain them. Choose a different folder.",
     ),
+    _plugin(
+        "driveNeedsFuse",
+        "Tresorit Drive needs FUSE 2 on this computer. Install the fuse2 package, then try again.",
+    ),
     _plugin("folderChanged", "The folder changed since you confirmed. Try again."),
     _plugin(
         "syncRootInvalid",
@@ -223,6 +230,7 @@ PLUGIN_ERRORS: dict[str, tuple[str, str]] = dict([
     _plugin("unknown", PLUGIN_UNKNOWN[1]),
 ])
 
+_TRACE_NAME = re.compile(r'"([A-Za-z_][A-Za-z0-9_]{0,99})"')
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]+")
 _SPACES = re.compile(r"\s+")
 
@@ -233,6 +241,12 @@ def trim_detail(text: str, limit: int = DETAIL_MAX) -> str:
     if len(line) > limit:
         line = line[: limit - 1].rstrip() + "…"
     return line
+
+
+def trace_name(trace: str) -> str:
+    """The first name in a CLI trace (`["AsyncAPILibraryNotFound","x.cpp",60,…]`), else ""."""
+    match = _TRACE_NAME.search(trace or "")
+    return match[1] if match else ""
 
 
 def lookup(code: str) -> tuple[str, str]:
@@ -267,14 +281,26 @@ class PluginError(Exception):
         }
 
 
-def from_cli_error(error: CliError) -> PluginError:
-    """Map a parsed CLI error (or a `plugin.*` error from `cli.run`)."""
-    code = error.code
-    description = trim_detail(error.description)
-    if code in CLI_ERRORS or code in PLUGIN_ERRORS:
-        return PluginError(code, description)
+def cli_error_detail(error: CliError) -> str:
+    """`detail` for a CLI error: description, the code when unknown, the first trace name."""
+    known = error.code in CLI_ERRORS or error.code in PLUGIN_ERRORS
     # Unknown: keep the code in `detail` too, so logs show it beside the text.
-    return PluginError(code, ": ".join(part for part in (code, description) if part))
+    parts = [] if known else [error.code]
+    parts.append(trim_detail(error.description))
+    detail = ": ".join(part for part in parts if part)
+    name = trace_name(error.trace)
+    if name:
+        detail = f"{detail}; trace: {name}" if detail else f"trace: {name}"
+    return detail
+
+
+def from_cli_error(error: CliError, code: str | None = None) -> PluginError:
+    """Map a parsed CLI error (or a `plugin.*` error from `cli.run`).
+
+    `code` overrides the reported code (a caller that recognised the trace,
+    say); `detail` still describes the CLI's own error.
+    """
+    return PluginError(code or error.code, cli_error_detail(error))
 
 
 def all_message_keys() -> list[str]:

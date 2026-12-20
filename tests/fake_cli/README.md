@@ -17,6 +17,7 @@ fake.delay("stop", 7.5, after=True)        # runs, prints, then sleeps
 fake.delay("stop", 30, ignore_term=True)   # only SIGKILL stops it
 fake.fail(["sync", "--start", "Foo [1]"], "CLIForbiddenByPolicy")  # literal argv key
 fake.respond("status", "Tresorit daemon:\tstarting\n...")  # raw output, exit 0
+fake.drive_needs_fuse()                    # drive --mount fails like the real CLI without FUSE 2
 fake.materialize_sync_paths()              # scenario folders -> real folders in tmpdir
 fake.run("-p", "status")                   # run the fake directly
 with fake.edit() as state: ...             # locked read-modify-write
@@ -84,7 +85,8 @@ traceback, no stray `.lock`), so it can't be mistaken for a CLI error.
 ## Scenarios
 
 `scenarios/<name>.json` are starting states, one per folder in
-`tests/fixtures/cli/` (`error-codes` excepted; use `fail()` for that). For each
+`tests/fixtures/cli/` (`error-codes` and `drive-errors` excepted; use `fail()`
+or `drive_needs_fuse()` for those). For each
 one, `-p status`, `-p tresors`, `-p transfers` and `-p transfers --files`
 print the fixture's stdout byte for byte with the same exit code.
 `test_fake_cli.py` checks this. `live` also covers the `--tresor` variants,
@@ -113,7 +115,8 @@ Photos, Shared Projects). The CLI hides it in those states, but `start` or
   "proxy": {"useSystemProxy": true, "type": "", "host": "", "port": "", "username": "", "passwordSet": null},
   "login": {"email": "...", "password": "...", "totp": "123456", "ssoAccount": "..."},
   "failures": {"sync --start Documents": {"code": "CLICantSyncTresor", "description": "...", "exit": 1}},
-  "delays": {"sync --start *": 7.5}
+  "delays": {"sync --start *": 7.5},
+  "driveNeedsFuse": false                 // true: drive --mount fails as without FUSE 2
 }
 ```
 
@@ -184,7 +187,7 @@ specific) when both are called.
 | `start`, `stop` | always succeed, also when already in that state |
 | `sync --start X --path P` | `CLIAlreadySynced`; P missing, relative, not a directory, not writable or overlapping Drive → `CLIInvalidSyncPath`; P overlapping another synced tresor → `CLICantSyncTresor`; no `--path` → `CLIInvalidSyncPath` (*assumed*) |
 | `sync --stop X` | not synced → `CLITresorNotSynced`; drops its active files |
-| `drive --mount P` | creates P if its parent exists; relative, parent missing or inside a synced tresor → `CLIInvalidDriveMountPath`; remounts if mounted |
+| `drive --mount P` | creates P if its parent exists; relative, parent missing or inside a synced tresor → `CLIInvalidDriveMountPath`; remounts if mounted. With `"driveNeedsFuse": true` in the state (`fake.drive_needs_fuse()`; `drive_needs_fuse(False)` switches it off) it creates P, then prints the real no-FUSE-2 error (`UnexpectedError`, `AsyncAPILibraryNotFound` trace, `tests/fixtures/cli/drive-errors/`) and exits 2 without mounting |
 | `drive --unmount` | always succeeds when signed in |
 | `logout [--unlink]` | `--unlink` also clears every `syncPath` and sets `unlinked`; `--wipe` is refused with exit 2 |
 | `login --email E --password-on-stdin [--totp T]`, `login --sso` | need the daemon; `CLIAlreadyLoggedIn`; reads the password line, then the 2FA line if needed; sets the account |

@@ -82,11 +82,24 @@ COMMANDS = {
 
 
 class CliError(Exception):
-    def __init__(self, code: str, description: str | None = None, exit_code: int = 1):
+    def __init__(
+        self, code: str, description: str | None = None, exit_code: int = 1, trace: str = "-"
+    ):
         super().__init__(code)
         self.code = code
         self.description = description if description is not None else DESCRIPTIONS.get(code, code)
         self.exit_code = exit_code
+        self.trace = trace
+
+
+# What the real CLI (3.5.1303) answered in T50 to `drive --mount` on a machine
+# without FUSE 2: exit 2, after creating the mount folder. The porcelain
+# layout (tab, trace on one line) is assumed; see
+# tests/fixtures/cli/drive-errors/drive-mount-no-fuse.*.
+NO_FUSE_TRACE = (
+    '["AsyncAPILibraryNotFound","drive_commands.cpp",60,{},'
+    '[["AsyncAPILibraryNotFound","async_tresorit.hpp",251,{},[],{}]],{}]'
+)
 
 
 class UsageError(Exception):
@@ -141,8 +154,8 @@ def guard(path: str, what: str) -> str:
     return real
 
 
-def error_text(code: str, description: str) -> str:
-    return f"Error code:\t{code}\nDescription:\t{description}\nTrace:\t-\n"
+def error_text(code: str, description: str, trace: str = "-") -> str:
+    return f"Error code:\t{code}\nDescription:\t{description}\nTrace:\t{trace}\n"
 
 
 # ---------------------------------------------------------------- arguments
@@ -466,6 +479,9 @@ def cmd_drive(state: dict[str, Any], options: dict[str, Any]) -> str:
             os.mkdir(real)
         except OSError:
             raise CliError("CLIInvalidDriveMountPath") from None
+    if state.get("driveNeedsFuse"):
+        # Like the real CLI: the folder is created, then the mount fails.
+        raise CliError("UnexpectedError", "unexpected error", exit_code=2, trace=NO_FUSE_TRACE)
     state["drive"] = path
     return ""
 
@@ -657,7 +673,7 @@ def run(argv: list[str]) -> int:
                 if command not in READ_ONLY:
                     store.dirty = True
             except CliError as error:
-                stdout = error_text(error.code, error.description)
+                stdout = error_text(error.code, error.description, error.trace)
                 exit_code = error.exit_code
             except UsageError as error:
                 stderr = f"fake tresorit-cli: {error}\n"

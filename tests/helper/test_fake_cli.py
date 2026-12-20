@@ -69,7 +69,7 @@ class FakeCliCase(unittest.TestCase):
 
 class FixtureParityTest(FakeCliCase):
     def test_every_fixture_scenario_has_a_starting_state(self) -> None:
-        folders = {path.name for path in FIXTURES.iterdir() if path.is_dir()} - {"error-codes"}
+        folders = {path.name for path in FIXTURES.iterdir() if path.is_dir()} - {"error-codes", "drive-errors"}
         self.assertEqual(folders, set(scenario_names()))
 
     def test_output_matches_fixtures(self) -> None:
@@ -285,6 +285,20 @@ class DriveTest(FakeCliCase):
             with self.subTest(path=path):
                 self.assertCliError(fake.run("drive", "--mount", path), "CLIInvalidDriveMountPath")
         self.assertEqual(fake.state()["drive"], "")
+
+    def test_drive_needs_fuse_is_switchable(self) -> None:
+        fake = self.fake()
+        mount = self.root / "TresoritDrive"
+        fake.drive_needs_fuse()
+        result = fake.run("-p", "drive", "--mount", str(mount))
+        stdout, exit_code = fixture("drive-errors", "drive-mount-no-fuse")
+        self.assertEqual((result.stdout, result.returncode, result.stderr), (stdout, exit_code, ""))
+        self.assertTrue(mount.is_dir())  # created before the mount failed, like the real CLI
+        self.assertEqual(fake.state()["drive"], "")
+        self.assertTrue(fake.state()["driveNeedsFuse"])  # stays on
+        fake.drive_needs_fuse(False)
+        self.assertOk(fake.run("drive", "--mount", str(mount)))
+        self.assertEqual(fake.state()["drive"], str(mount))
 
 
 class ScriptingTest(FakeCliCase):

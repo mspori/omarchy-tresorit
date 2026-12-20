@@ -5,10 +5,12 @@ Both commands print tab-separated rows without headings:
     transfers          <tresor name> TAB <status> TAB <files left> TAB <errors>
     transfers --files  <tresor name> TAB <file name> TAB <status> TAB <progress>
 
-The progress column was never seen filled in from the real CLI (every live
-capture was idle). The fixtures assume ``42%`` or ``-``; this parser also
-accepts a bare percentage, a fraction and a ``done/total`` size pair, so a
-different real format degrades to ``None`` with a warning instead of failing.
+The real progress column (seen live in T50, ``tests/fixtures/cli/transferring``)
+is a bare whole-number percent: ``uploading<TAB>4`` means 4 %, and plain
+output prints ``4%``. So a bare number is always a percent, ``1`` is 1 % and
+never 100 %. The parser also accepts ``42%``, ``-`` and a ``done/total`` size
+pair, so a different format degrades to ``None`` with a warning instead of
+failing. Values outside 0–100 % are clamped with a warning.
 
 Parsers never raise on bad rows: they skip or repair the row and append a
 ``ParseWarning`` (line number + machine reason, no output content) to the
@@ -37,6 +39,7 @@ __all__ = [
     "WARNING_EMPTY_NAME",
     "WARNING_INVALID_COUNT",
     "WARNING_INVALID_PROGRESS",
+    "WARNING_PROGRESS_OUT_OF_RANGE",
     "FileTransfer",
     "TransferInfo",
     "parse_file_transfers",
@@ -55,6 +58,7 @@ ERROR_CLI_ERROR = "cli-error"
 WARNING_INVALID_COUNT = "invalid-count"
 WARNING_DUPLICATE_NAME = "duplicate-name"
 WARNING_INVALID_PROGRESS = "invalid-progress"
+WARNING_PROGRESS_OUT_OF_RANGE = "progress-out-of-range"
 
 
 @dataclass(frozen=True)
@@ -150,10 +154,11 @@ def parse_file_transfers(
 
     Lenient where the format is unverified (contracts §6): trailing empty cells
     are dropped before the columns are counted, and a row without a progress
-    column has unknown progress. If any bare progress number in the table is
-    above 1, every bare number in it is read as a percent (see parse_progress).
+    column has unknown progress. Progress is read by parse_progress; an
+    unreadable cell warns ``invalid-progress`` and one outside 0–100 % is
+    clamped and warns ``progress-out-of-range``.
     """
-    parsed: list[tuple[int, str, str, str, str]] = []
+    files: list[FileTransfer] = []
     for line, cells in _rows(text):
         while len(cells) > 1 and cells[-1] == "":
             cells.pop()
@@ -166,17 +171,11 @@ def parse_file_transfers(
         if not tresor_name or not file_name:
             _warn(warnings, line, WARNING_EMPTY_NAME)
             continue
-        parsed.append((line, tresor_name, file_name, status, progress_text))
-
-    bare_percent = any(
-        (number := _bare_number(progress)) is not None and number > 1
-        for *_, progress in parsed
-    )
-    files: list[FileTransfer] = []
-    for line, tresor_name, file_name, status, progress_text in parsed:
-        progress = parse_progress(progress_text, bare_percent=bare_percent)
+        progress, in_range = _progress(progress_text)
         if progress is None and not _is_unknown(progress_text):
             _warn(warnings, line, WARNING_INVALID_PROGRESS)
+        elif not in_range:
+            _warn(warnings, line, WARNING_PROGRESS_OUT_OF_RANGE)
         files.append(FileTransfer(tresor_name, file_name, _status(status), progress))
     return files
 
@@ -201,11 +200,6 @@ def _number(text: str) -> float:
     return float(text.replace(",", "."))
 
 
-def _bare_number(value: str) -> float | None:
-    match = _BARE_RE.match(value.strip())
-    return _number(match[1]) if match else None
-
-
 def _bytes(number: str, unit: str | None) -> float:
     unit = (unit or "").lower()
     if unit.startswith("byte"):
@@ -214,31 +208,20 @@ def _bytes(number: str, unit: str | None) -> float:
     return _number(number) * base ** _UNIT_POWER[unit[:1] if unit[:1] != "b" else ""]
 
 
-def _clamp(value: float) -> float:
-    return min(1.0, max(0.0, value))
+def _clamp(value: float) -> tuple[float, bool]:
+    """(value clamped to 0..1, whether it already was in range)."""
+    clamped = min(1.0, max(0.0, value))
+    return clamped, clamped == value
 
 
-def parse_progress(value: str, bare_percent: bool = False) -> float | None:
-    """Turn a progress cell into 0..1, or ``None`` when unknown or unreadable.
-
-    Accepted: ``42%``; a bare ``42`` (percent); ``0.42`` (a bare number with a
-    decimal point and at most 1 is a fraction, so ``1`` is 1 % but ``1.0`` is
-    done; with ``bare_percent`` every bare number is a percent);
-    ``1.2 MB/3.4 MB`` or ``1.2 MB of 3.4 MB`` (units B, kB … PB, KiB … PiB,
-    bytes; a missing unit on one side borrows the other's); ``-`` or empty
-    → ``None``. A comma works as decimal separator. Results are clamped.
-    """
+def _progress(value: str) -> tuple[float | None, bool]:
+    """(progress 0..1 or None, whether the cell was within 0–100 %)."""
     text = value.strip()
     if _is_unknown(text):
-        return None
-    match = _PERCENT_RE.match(text)
+        return None, True
+    match = _PERCENT_RE.match(text) or _BARE_RE.match(text)
     if match:
         return _clamp(_number(match[1]) / 100)
-    match = _BARE_RE.match(text)
-    if match:
-        number = _number(match[1])
-        is_fraction = not bare_percent and any(sep in match[1] for sep in ".,") and number <= 1
-        return _clamp(number if is_fraction else number / 100)
     match = _RATIO_RE.match(text)
     if match:
         done_number, done_unit, total_number, total_unit = match.groups()
@@ -246,6 +229,19 @@ def parse_progress(value: str, bare_percent: bool = False) -> float | None:
         total_unit = total_unit or done_unit
         total = _bytes(total_number, total_unit)
         if total <= 0:
-            return None
+            return None, True
         return _clamp(_bytes(done_number, done_unit) / total)
-    return None
+    return None, True
+
+
+def parse_progress(value: str) -> float | None:
+    """Turn a progress cell into 0..1, or ``None`` when unknown or unreadable.
+
+    Accepted: ``42%``; a bare number, always a percent (``4`` is 4 %, ``1``
+    is 1 %, ``0.5`` is 0.5 %: the real CLI prints a bare whole-number
+    percent); ``1.2 MB/3.4 MB`` or ``1.2 MB of 3.4 MB`` (units B, kB … PB,
+    KiB … PiB, bytes; a missing unit on one side borrows the other's); ``-``
+    or empty → ``None``. A comma works as decimal separator. Results are
+    clamped to 0..1 (parse_file_transfers warns when that changed the value).
+    """
+    return _progress(value)[0]

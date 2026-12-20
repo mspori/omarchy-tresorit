@@ -45,7 +45,7 @@ REQUIRED_PLUGIN_NAMES = {
     "pathNotWritable", "pathRootOrHome", "pathInDrive", "pathOverlapsSynced",
     "pathOverlapsRemembered", "pathSameAsCurrent", "pathSystem",
     "pathOverlapsSyncRoot", "syncRootInvalid", "rollbackFailed",
-    "parseFailed", "unknown",
+    "parseFailed", "unknown", "driveNeedsFuse",
 }
 
 
@@ -125,6 +125,38 @@ class FromCliErrorTests(unittest.TestCase):
         self.assertEqual(error.message_key, "error.cli.unknown")
         self.assertEqual(error.message, EN["error.cli.unknown"])
         self.assertEqual(error.detail, "CLISomethingNew: A new thing happened")
+
+    def test_unexpected_error_keeps_the_first_trace_name_only_in_detail(self):
+        text = (ROOT / "tests/fixtures/cli/drive-errors/drive-mount-no-fuse.stdout").read_text()
+        parsed = cli.parse_error_block(text)
+        assert parsed is not None
+        error = from_cli_error(parsed)
+        self.assertEqual(error.code, "UnexpectedError")
+        self.assertEqual(error.message_key, "error.cli.unknown")
+        self.assertEqual(error.message, EN["error.cli.unknown"])
+        self.assertEqual(
+            error.detail, "UnexpectedError: unexpected error; trace: AsyncAPILibraryNotFound"
+        )
+        self.assertNotIn("[", error.message + error.detail)
+        self.assertNotIn("cpp", error.message + error.detail)
+
+    def test_trace_name(self):
+        self.assertEqual(errors.trace_name('["AsyncAPILibraryNotFound","x.cpp",60]'), "AsyncAPILibraryNotFound")
+        self.assertEqual(errors.trace_name('[60,"drive_commands.cpp","Next"]'), "Next")
+        for trace in ("", "-", "[1,2]", '["has space"]', '["' + "a" * 200 + '"]'):
+            with self.subTest(trace=trace):
+                self.assertEqual(errors.trace_name(trace), "")
+
+    def test_known_code_with_trace(self):
+        error = from_cli_error(CliError("CLINotLoggedIn", "Not logged in", '["SomeName"]'))
+        self.assertEqual(error.message, EN["error.cli.notLoggedIn"])
+        self.assertEqual(error.detail, "Not logged in; trace: SomeName")
+
+    def test_code_override_keeps_cli_detail(self):
+        error = from_cli_error(CliError("UnexpectedError", "", '["AName"]'), "plugin.driveNeedsFuse")
+        self.assertEqual(error.code, "plugin.driveNeedsFuse")
+        self.assertEqual(error.message, EN["error.plugin.driveNeedsFuse"])
+        self.assertEqual(error.detail, "UnexpectedError; trace: AName")
 
     def test_unknown_cli_code_without_description(self):
         error = from_cli_error(CliError("CLISomethingNew", ""))

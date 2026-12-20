@@ -336,6 +336,115 @@ class DriveMountTest(DaemonCase):
         self.assertEqual(self.mounted(), str(self.home / "TresoritDrive"))
 
 
+class DriveNeedsFuseTest(DaemonCase):
+    """The real CLI without FUSE 2 (T50 7.1): it creates the folder, then fails with exit 2."""
+
+    scenario = "live"
+    EN = json.loads((ROOT / "i18n" / "en.json").read_text(encoding="utf-8"))
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.fake.materialize_sync_paths()
+        self.fake.drive_needs_fuse()
+
+    def assert_needs_fuse(self, payload: dict[str, Any], code: int) -> None:
+        self.assertEqual((payload["result"], code), ("failed", 1))
+        error = payload["error"]
+        self.assertEqual(error["code"], "plugin.driveNeedsFuse")
+        self.assertEqual(error["messageKey"], "error.plugin.driveNeedsFuse")
+        self.assertEqual(
+            error["message"],
+            "Tresorit Drive needs FUSE 2 on this computer. Install the fuse2 package, then try again.",
+        )
+        self.assertEqual(error["message"], self.EN[error["messageKey"]])
+        self.assertIn("AsyncAPILibraryNotFound", error["detail"])
+        self.assertNotIn("drive_commands.cpp", error["detail"])
+
+    def test_created_empty_folder_is_removed(self) -> None:
+        payload, code = self.in_process("drive-mount")
+        self.assert_needs_fuse(payload, code)
+        self.assertFalse(os.path.lexists(self.home / "TresoritDrive"))
+        self.assertEqual(self.fake.state()["drive"], "")
+
+    def test_existing_empty_folder_is_kept(self) -> None:
+        (self.home / "Empty").mkdir()
+        payload, code = self.in_process("drive-mount", "--path", str(self.home / "Empty"))
+        self.assert_needs_fuse(payload, code)
+        self.assertTrue((self.home / "Empty").is_dir())
+
+    def test_created_folder_that_is_not_empty_is_kept(self) -> None:
+        target = self.home / "TresoritDrive"
+        real_run = cli.run
+
+        def run(cli_path: str, args: list[str], **kwargs: Any) -> cli.CliResult:
+            result = real_run(cli_path, args, **kwargs)
+            if args[:2] == ["drive", "--mount"]:
+                (target / "left.txt").write_text("x")
+            return result
+
+        with mock.patch.object(cli, "run", run):
+            payload, code = self.in_process("drive-mount")
+        self.assert_needs_fuse(payload, code)
+        self.assertEqual([entry.name for entry in target.iterdir()], ["left.txt"])
+
+    def test_other_failure_also_removes_created_empty_folder(self) -> None:
+        self.fake.drive_needs_fuse(False)
+        real_run = cli.run
+        target = self.home / "TresoritDrive"
+
+        def run(cli_path: str, args: list[str], **kwargs: Any) -> cli.CliResult:
+            if args[:2] == ["drive", "--mount"]:
+                target.mkdir()
+                return cli.CliResult(1, "", "", error=cli.CliError("CLIInvalidDriveMountPath", "x"))
+            return real_run(cli_path, args, **kwargs)
+
+        with mock.patch.object(cli, "run", run):
+            payload, code = self.in_process("drive-mount")
+        self.assertEqual((payload["error"]["code"], code), ("CLIInvalidDriveMountPath", 1))
+        self.assertFalse(os.path.lexists(target))
+
+    def test_symlink_created_by_the_cli_is_kept(self) -> None:
+        self.fake.drive_needs_fuse(False)
+        real_run = cli.run
+        target = self.home / "TresoritDrive"
+        (self.home / "elsewhere").mkdir()
+
+        def run(cli_path: str, args: list[str], **kwargs: Any) -> cli.CliResult:
+            if args[:2] == ["drive", "--mount"]:
+                target.symlink_to(self.home / "elsewhere")
+                return cli.CliResult(1, "", "", error=cli.CliError("CLIInvalidDriveMountPath", "x"))
+            return real_run(cli_path, args, **kwargs)
+
+        with mock.patch.object(cli, "run", run):
+            self.in_process("drive-mount")
+        self.assertTrue(target.is_symlink())
+        self.assertTrue((self.home / "elsewhere").is_dir())
+
+    def test_indeterminate_mount_keeps_the_folder(self) -> None:
+        self.fake.drive_needs_fuse(False)
+        self.fast_mutations()
+        self.fake.delay("drive --mount *", 30, after=True)
+        payload, code = self.in_process("drive-mount")
+        self.assertEqual((payload["result"], code), ("indeterminate", 4))
+        self.assertTrue((self.home / "TresoritDrive").is_dir())
+
+    def test_unmount_with_missing_library(self) -> None:
+        stdout = (ROOT / "tests/fixtures/cli/drive-errors/drive-mount-no-fuse.stdout").read_text()
+        self.fake.fail("drive --unmount", "UnexpectedError", stdout=stdout, exit=2)
+        payload, code = self.in_process("drive-unmount")
+        self.assert_needs_fuse(payload, code)
+
+    def test_other_unexpected_error_stays_generic(self) -> None:
+        self.fake.drive_needs_fuse(False)
+        stdout = 'Error code:\tUnexpectedError\nDescription:\tunexpected error\nTrace:\t["SomethingElse","x.cpp",1]\n'
+        self.fake.fail("drive --mount *", "UnexpectedError", stdout=stdout, exit=2)
+        payload, code = self.in_process("drive-mount")
+        self.assertEqual((payload["result"], code), ("failed", 1))
+        self.assertEqual(payload["error"]["code"], "UnexpectedError")
+        self.assertEqual(payload["error"]["messageKey"], "error.cli.unknown")
+        self.assertEqual(payload["error"]["detail"], "UnexpectedError: unexpected error; trace: SomethingElse")
+
+
 class DriveRefusalStateTest(DaemonCase):
     def test_stopped(self) -> None:
         self.fake.update(running=False)

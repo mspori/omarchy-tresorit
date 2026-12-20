@@ -15,6 +15,12 @@ against every synced and remembered tresor folder and the sync root. A
 request for the folder Drive is already mounted at is `done` without calling
 the CLI; one inside the current mount is refused without touching it, since
 stat()ing a hung FUSE mount would hang the helper.
+
+A drive command whose CLI error trace names a missing library (the real CLI
+without FUSE 2 answers `UnexpectedError` with an `AsyncAPILibraryNotFound`
+trace, exit 2) fails with `plugin.driveNeedsFuse`. A failed mount removes the
+mount folder again when this call created it and it is still empty (the CLI
+creates it before it finds out it can't mount): `rmdir`, never recursive.
 """
 
 from __future__ import annotations
@@ -38,6 +44,8 @@ DEFAULT_DRIVE_FOLDER = "TresoritDrive"
 
 CODE_INVALID_DRIVE_PATH = "CLIInvalidDriveMountPath"
 CODE_PARSE_FAILED = "plugin.parseFailed"
+CODE_DRIVE_NEEDS_FUSE = "plugin.driveNeedsFuse"
+LIBRARY_NOT_FOUND = "LibraryNotFound"
 
 
 def _log(message: str) -> None:
@@ -50,14 +58,28 @@ def _failure(result: cli.CliResult, what: str) -> PluginError:
     return PluginError("plugin.unknown", f"{what} exited with {result.exit_code}")
 
 
+def _drive_failure(result: cli.CliResult, what: str) -> PluginError:
+    error = result.error
+    if error is not None and LIBRARY_NOT_FOUND in error.trace:
+        return from_cli_error(error, CODE_DRIVE_NEEDS_FUSE)
+    return _failure(result, what)
+
+
 def run_mutation(ctx: Context, args: list[str], data: dict[str, str] | None = None) -> protocol.Envelope:
     """Run one mutating CLI command and turn its result into an envelope."""
     assert ctx.cli_path is not None  # registered with requires_cli=True
     result = cli.run(ctx.cli_path, args, mutating=True, env=ctx.env)
+    return _envelope(result, args, data)
+
+
+def _envelope(
+    result: cli.CliResult, args: list[str], data: dict[str, str] | None = None
+) -> protocol.Envelope:
+    failure = _drive_failure if args[0] == "drive" else _failure
     if result.indeterminate:
-        return protocol.indeterminate(_failure(result, args[0]))
+        return protocol.indeterminate(failure(result, args[0]))
     if not result.ok:
-        return protocol.failed(_failure(result, args[0]))
+        return protocol.failed(failure(result, args[0]))
     return protocol.done(data)
 
 
@@ -149,7 +171,26 @@ def _drive_mount(args: argparse.Namespace, ctx: Context) -> protocol.Envelope:
         remembered_paths=_remembered(info.account),
         sync_root=ctx.settings.sync_root,
     )
-    return run_mutation(ctx, ["drive", "--mount", str(resolved)], {"path": str(resolved)})
+    existed = os.path.lexists(resolved)
+    mount_args = ["drive", "--mount", str(resolved)]
+    result = cli.run(ctx.cli_path, mount_args, mutating=True, env=ctx.env)
+    if not existed and not result.ok and not result.indeterminate:
+        _remove_created_folder(str(resolved))
+    return _envelope(result, mount_args, {"path": str(resolved)})
+
+
+def _remove_created_folder(path: str) -> None:
+    """Remove the mount folder a failed mount left behind, only if it is an empty folder.
+
+    Called only when the folder didn't exist before this call. `rmdir` refuses
+    a non-empty folder, and a symlink is left alone, so nothing else is lost.
+    """
+    try:
+        if os.path.islink(path) or not os.path.isdir(path):
+            return
+        os.rmdir(path)
+    except OSError as error:
+        _log(f"left the mount folder after a failed mount: {error.strerror}")
 
 
 def _drive_unmount(args: argparse.Namespace, ctx: Context) -> protocol.Envelope:

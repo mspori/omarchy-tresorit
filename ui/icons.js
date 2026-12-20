@@ -9,46 +9,51 @@
 // overlay can sit there with a knockout gap and the logo still reads.
 
 // Bar size: 12 rows, to fill Style.bar.iconSize (12 px) with whole device
-// pixels. 1-pixel lines.
+// pixels. Heavier than "1-pixel lines" so it holds its own next to the bar's
+// Nerd Font glyphs (T64): the vertical sides are 2 pixels wide, and the 30°
+// edges and the bar are stairs of overlapping 3-pixel runs, so every column
+// of a slope holds one or two pixels. Full 2-pixel slopes fill the inside at
+// this size and the hexagon reads as a blob.
 var LOGO_SMALL = [
-  ".....#.....",
-  "...##.##...",
-  ".##....###.",
-  "#....##...#",
-  "#..##.....#",
-  "###.......#",
-  "#.........#",
-  "#.........#",
-  "#.........#",
-  ".##.....##.",
-  "...##.##...",
-  ".....#.....",
+  "....###....",
+  "..###.###..",
+  "###....####",
+  "##...###.##",
+  "##.###...##",
+  "####.....##",
+  "##.......##",
+  "##.......##",
+  "##.......##",
+  "###.....###",
+  "..###.###..",
+  "....###....",
 ]
 
-// Hero size: about double, 2-pixel lines.
+// Hero size: about double, 3-pixel lines (3 rows on the slopes and the bar,
+// 3 columns on the sides), so its weight matches the bar logo's (T64).
 var LOGO_LARGE = [
   "..........###..........",
   "........#######........",
-  "......####...####......",
-  "....####.......####....",
-  "..####..........#####..",
-  "####..........####.####",
-  "##..........####.....##",
-  "##........####.......##",
-  "##......####.........##",
-  "##....####...........##",
-  "##..####.............##",
-  "######...............##",
-  "####.................##",
-  "##...................##",
-  "##...................##",
-  "##...................##",
-  "##...................##",
-  "##...................##",
+  "......###########......",
+  "....######...######....",
+  "..######.......######..",
+  "######........#########",
+  "####........######.####",
+  "###.......######....###",
+  "###.....######......###",
+  "###...######........###",
+  "###.######..........###",
+  "########............###",
+  "######..............###",
+  "####................###",
+  "###.................###",
+  "###.................###",
+  "###.................###",
   "####...............####",
-  "..####...........####..",
-  "....####.......####....",
-  "......####...####......",
+  "######...........######",
+  "..######.......######..",
+  "....######...######....",
+  "......###########......",
   "........#######........",
   "..........###..........",
 ]
@@ -58,8 +63,7 @@ var LOGO_LARGE = [
 // PixelIcon overlay that also clears the logo under the glyph's whole box
 // and a gap above and left of it, so logo lines never touch the glyph.
 // Small overlays are the glyph with a 1-pixel gap (6 x 6); large ones are the
-// glyph at double size with a 2-pixel gap (12 x 12), matching LOGO_LARGE's
-// 2-pixel lines.
+// glyph at double size with a 2-pixel gap (12 x 12).
 var GLYPH_SIZE = 5
 
 var GLYPHS = {

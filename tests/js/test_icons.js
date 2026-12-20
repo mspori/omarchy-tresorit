@@ -4,8 +4,8 @@ const Icons = require("../../ui/icons.js")
 
 const logos = [
   // [name, bitmap, width, height, outline thickness on the vertical sides]
-  ["LOGO_SMALL", Icons.LOGO_SMALL, 11, 12, 1],
-  ["LOGO_LARGE", Icons.LOGO_LARGE, 23, 24, 2],
+  ["LOGO_SMALL", Icons.LOGO_SMALL, 11, 12, 2],
+  ["LOGO_LARGE", Icons.LOGO_LARGE, 23, 24, 3],
 ]
 
 function ink(bitmap, x, y) {
@@ -91,6 +91,57 @@ for (const [name, bitmap, width, height, thickness] of logos) {
     const left = row.slice(0, 5).split("").reverse().join("")
     assert.equal(right, left, name + " row " + y + " bottom-right corner is outline only")
   }
+}
+
+// Outline weight in the bar (T64). Next to the bar's Nerd Font glyphs
+// (Bluetooth, microphone and volume strokes are about 1.7, 2.1, 2.5 and 3.4
+// device pixels at ratios 1, 1.25, 1.5 and 2) the 1-pixel outline barely
+// showed. Pinned in device pixels at the bar's 12 px icon size, the way
+// PixelIcon sizes it:
+// - the vertical sides, an axis-aligned stroke, are at least 2 device pixels;
+// - the 30° edges are 2:1 stairs: their stroke across the edge is the mean
+//   ink per column times cos(atan(1/2)); at least 1.25 device pixels (a
+//   1-pixel stair is 0.89).
+function slopeThickness(bitmap) {
+  const height = bitmap.length, width = bitmap[0].length
+  // Columns between the side columns, upper and lower edges: the ink run
+  // that starts at the column's topmost (and ends at its bottommost) pixel.
+  let side = 0
+  while (bitmap[Math.floor(height / 2)][side] === "#") side++
+  const runs = []
+  for (let x = side; x < width - side; x++) {
+    let t = 0
+    while (!ink(bitmap, x, t)) t++
+    let n = 0
+    while (ink(bitmap, x, t + n)) n++
+    runs.push(n)
+    let b = height - 1
+    while (!ink(bitmap, x, b)) b--
+    let m = 0
+    while (ink(bitmap, x, b - m)) m++
+    runs.push(m)
+  }
+  const mean = runs.reduce((a, r) => a + r, 0) / runs.length
+  return { side: side, across: mean * Math.cos(Math.atan(0.5)) }
+}
+{
+  const barIconSize = 12
+  const logo = Icons.LOGO_SMALL
+  const w = slopeThickness(logo)
+  assert.equal(w.side, 2, "LOGO_SMALL sides are 2 art pixels")
+  for (const dpr of [1, 1.25, 1.5, 2]) {
+    const dp = Pixel.devicePixelSize(barIconSize, barIconSize, logo[0].length, logo.length, dpr)
+    assert.ok(dp >= 1, "ratio " + dpr + ": at least one device pixel per art pixel")
+    assert.ok(w.side * dp >= 2, "ratio " + dpr + ": sides are " + w.side * dp + " device pixels, want at least 2")
+    assert.ok(w.across * dp >= 1.25,
+              "ratio " + dpr + ": slopes are " + (w.across * dp).toFixed(2) + " device pixels across, want at least 1.25")
+  }
+  // The hero logo keeps the same proportions: its lines, relative to its
+  // height, are no lighter than the bar logo's.
+  const large = slopeThickness(Icons.LOGO_LARGE)
+  assert.ok(large.side / Icons.LOGO_LARGE.length >= 0.12, "LOGO_LARGE sides are at least 12 % of its height")
+  assert.ok(large.across / Icons.LOGO_LARGE.length >= w.across / logo.length * 0.9,
+            "LOGO_LARGE slopes are about as heavy, for its size, as LOGO_SMALL's")
 }
 
 // State overlays.

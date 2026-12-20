@@ -120,6 +120,21 @@ TestCase {
     Assert.equal(rowOf(list, "Archive").targetFolder, "/home/u/Tresorit/Archive")
   }
 
+  // A sync that needs no confirmation has no dialog, so the row itself names
+  // where the files go while it starts or moves (T59), and keeps the path
+  // as its own part (elided alone, the label kept whole).
+  function test_pending_row_names_target_folder() {
+    var list = make({ tresors: [
+      available("Archive", { pending: "enabling", pendingPath: "/home/u/Tresorit/Archive" }),
+      synced("Documents", { pending: "moving", pendingPath: "/mnt/disk/Documents" }),
+      synced("Photos", { pending: "disabling", pendingPath: "" })
+    ] })
+    Assert.equal(find(rowOf(list, "Archive"), "tresorRowMeta").text, "/home/u/Tresorit/Archive · Starting sync…")
+    Assert.equal(find(rowOf(list, "Archive"), "tresorRowLocation").text, "/home/u/Tresorit/Archive")
+    Assert.equal(find(rowOf(list, "Documents"), "tresorRowMeta").text, "/mnt/disk/Documents · Moving…")
+    Assert.equal(find(rowOf(list, "Photos"), "tresorRowMeta").text, "Stopping sync…")
+  }
+
   function test_click_switch_and_actions() {
     var list = make()
     rowOf(list, "Documents").mainClicked()

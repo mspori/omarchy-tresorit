@@ -115,7 +115,6 @@ Item {
     var id = row.id
     switch (action) {
     case "open": service.openTresor(id); return
-    case "reveal": service.showTresorInFiles(id); return
     case "custom":
     case "change":
       if (host) host.pickFolder(id)

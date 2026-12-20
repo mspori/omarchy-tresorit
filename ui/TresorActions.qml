@@ -8,7 +8,7 @@ import "../Model.js" as Model
 // The action strip under an expanded tresor row (contracts §12):
 //
 //   ▣ Documents                [⋯] (on)
-//     Open folder  Show in Files  Change location…  Use default location
+//     Open folder  Change location…  Use default location
 //
 // Only the actions that apply to the row show (Model.tresorActions). An
 // available tresor offers "Sync to <folder>" first, so syncing it stays one
@@ -47,7 +47,6 @@ Item {
     case "syncDefault": return strings.t("tresor.action.syncDefault")
     case "custom": return strings.t("tresor.action.custom")
     case "open": return strings.t("tresor.action.open")
-    case "reveal": return strings.t("tresor.action.reveal")
     case "change": return strings.t("tresor.action.change")
     case "default": return strings.t("tresor.action.default")
     case "forget": return strings.t("tresor.action.forget")

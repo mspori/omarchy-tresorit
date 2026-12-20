@@ -181,7 +181,7 @@
   "lastError": null,
   "notice": null,
   "pendingConfirmation": null,
-  "_comment": "Action strip of a synced tresor at the default location: open, show, change location",
+  "_comment": "Action strip of a synced tresor at the default location: open, change location",
   "ui": {
     "expandedTresorId": "Documents"
   }

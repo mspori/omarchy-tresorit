@@ -220,7 +220,6 @@ QtObject {
   }
 
   function openTresor(tresorId) { _log("openTresor", arguments) }
-  function showTresorInFiles(tresorId) { _log("showTresorInFiles", arguments) }
   function openFile(row) { _log("openFile", arguments) }
   function showFileInFiles(row) { _log("showFileInFiles", arguments) }
   function openApp() { _log("openApp", arguments) }

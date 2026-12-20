@@ -88,9 +88,9 @@ TestCase {
   function test_actions_per_row() {
     var c = make()
     c.setExpanded("Documents")
-    Assert.deepEqual(labels(c, "Documents"), ["Open folder", "Show in Files", "Change location…"], "synced at the default")
+    Assert.deepEqual(labels(c, "Documents"), ["Open folder", "Change location…"], "synced at the default")
     c.setExpanded("Work")
-    Assert.deepEqual(labels(c, "Work"), ["Open folder", "Show in Files", "Change location…", "Use default location"],
+    Assert.deepEqual(labels(c, "Work"), ["Open folder", "Change location…", "Use default location"],
       "synced to a custom folder")
     c.setExpanded("Archive")
     Assert.deepEqual(labels(c, "Archive"), ["Sync to /home/u/Tresorit/Archive", "Sync to a custom folder…"],
@@ -98,7 +98,7 @@ TestCase {
     c.setExpanded("Old")
     Assert.deepEqual(labels(c, "Old"),
       ["Sync to /home/u/Backups/Old", "Sync to the default location", "Sync to a custom folder…", "Open folder",
-        "Show in Files", "Forget folder"],
+        "Forget folder"],
       "remembered folder elsewhere: synced back there or to the default, or forgotten")
     Assert.ok(!find(strip(c, "Old"), "tresorActionsNone").visible)
     // Only one strip open at a time.
@@ -119,14 +119,14 @@ TestCase {
     c.handleText("m", 0)
     Assert.equal(c.expandedTresorId, "Work", "M opens the strip")
     Assert.equal(at(c), "rows:Work:open", "the cursor moves onto the first action")
+    Assert.deepEqual(strip(c, "Work").actions, ["open", "change", "default"], "no Show in Files (T59)")
+    Assert.equal(strip(c, "Work").buttonFor("reveal"), null)
     c.handleMove(1, 0)
-    Assert.equal(at(c), "rows:Work:reveal")
-    Assert.ok(strip(c, "Work").buttonFor("reveal").hasCursor, "the button shows the cursor")
+    Assert.equal(at(c), "rows:Work:change")
+    Assert.ok(strip(c, "Work").buttonFor("change").hasCursor, "the button shows the cursor")
     Assert.ok(!strip(c, "Work").buttonFor("open").hasCursor)
     var picked = []
     c.pickFolderRequested.connect(function(id) { picked.push(id) })
-    enter(c)             // Show in Files
-    c.handleMove(1, 0)
     c.handleActivate(0)  // Space on an action runs it too: Change location…
     Assert.deepEqual(picked, ["Work"], "Change location… asks PanelContent's host for a folder")
     c.handleMove(1, 0)
@@ -135,14 +135,12 @@ TestCase {
     c.handleMove(-1, 0)
     c.handleMove(-1, 0)
     c.handleMove(-1, 0)
-    c.handleMove(-1, 0)
     Assert.equal(at(c), "rows:Work:open", "stops at the first action")
     enter(c)
     c.handleMove(1, 0)
     c.handleMove(1, 0)
-    c.handleMove(1, 0)
     enter(c)             // Use default location: asks first
-    Assert.deepEqual(names(c), ["showTresorInFiles(Work)", "openTresor(Work)", "useDefaultLocation(Work)"])
+    Assert.deepEqual(names(c), ["openTresor(Work)", "useDefaultLocation(Work)"])
     Assert.ok(c.dialogOpen)
     c.handleClose()      // cancel
     Assert.ok(!c.dialogOpen)
@@ -294,11 +292,10 @@ TestCase {
     Assert.equal(c.expandedTresorId, "Old", "⋯ opens the strip")
     Assert.equal(at(c), "none", "a click doesn't move the cursor into the strip")
     var s = strip(c, "Old")
-    s.buttonFor("reveal").hovered(true)
-    Assert.equal(at(c), "rows:Old:reveal", "hover moves the cursor onto the button")
-    s.buttonFor("reveal").clicked()
+    s.buttonFor("open").hovered(true)
+    Assert.equal(at(c), "rows:Old:open", "hover moves the cursor onto the button")
     s.buttonFor("open").clicked()
-    Assert.deepEqual(names(c), ["showTresorInFiles(Old)", "openTresor(Old)"])
+    Assert.deepEqual(names(c), ["openTresor(Old)"])
     find(row, "tresorRowActions").clicked()
     Assert.equal(c.expandedTresorId, "", "⋯ again closes it")
     Assert.equal(at(c), "rows:Old:actions")
@@ -311,12 +308,12 @@ TestCase {
     c.setExpanded("Work")
     var s = strip(c, "Work")
     c.service.tresors = rows().map(function(r) { return r.id === "Work" ? Object.assign({}, r, { pending: "moving" }) : r })
-    Assert.deepEqual(s.actions, ["open", "reveal"], "no changes while moving")
+    Assert.deepEqual(s.actions, ["open"], "no changes while moving")
     list(c).runAction(list(c).rowById("Work"), "default")
     Assert.deepEqual(names(c), [], "a stale action is ignored")
     c.service.tresors = rows()
     c.service.running = false
-    Assert.deepEqual(s.actions, ["open", "reveal"], "paused: open and show only")
+    Assert.deepEqual(s.actions, ["open"], "paused: open only")
   }
 
   // Opening the last row's strip in a short panel scrolls it into view,

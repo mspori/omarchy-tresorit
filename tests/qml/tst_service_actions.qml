@@ -406,7 +406,18 @@ TestCase {
       Assert.equal(row("Photos").pending, "", "rows carry pending")
       service.enableSync("Photos")
       Assert.equal(row("Photos").pending, "enabling", "pending at once")
+      // No folder given: the default one, named while it runs (T59).
+      Assert.equal(row("Photos").pendingPath, "/home/u/Tresorit/Photos", "the target folder")
       Assert.equal(row("Documents").pending, "")
+      Assert.equal(row("Documents").pendingPath, "")
+      // A chosen folder wins; else a remembered one still there, else the default.
+      var photos = { defaultPath: "/home/u/Tresorit/Photos", linkedPath: "/home/u/Old", linkedPathUsable: true }
+      Assert.equal(service._pendingFolder({ pending: "enabling", path: "/home/u/Pictures" }, photos), "/home/u/Pictures")
+      Assert.equal(service._pendingFolder({ pending: "enabling", path: "" }, photos), "/home/u/Old")
+      photos.linkedPathUsable = false
+      Assert.equal(service._pendingFolder({ pending: "enabling", path: "" }, photos), "/home/u/Tresorit/Photos")
+      Assert.equal(service._pendingFolder({ pending: "disabling" }, photos), "")
+      Assert.equal(service._pendingFolder({ pending: "forgetting" }, photos), "")
       waitFor(idle, done, function () {
         // The first settle refresh still shows Photos unsynced.
         delay(150, done, function () {
@@ -461,9 +472,12 @@ TestCase {
       // reached at the first snapshot after it finished.
       service.useDefaultLocation("Documents")
       Assert.equal(row("Documents").pending, "moving")
+      Assert.equal(row("Documents").pendingPath, "/home/u/Tresorit/Documents", "use default: the default folder")
       waitFor(function () { return idle() && row("Documents").pending === "" }, done, function () {
+        Assert.equal(row("Documents").pendingPath, "", "cleared with pending")
         service.moveSync("Documents", "/home/u/Docs")
         Assert.equal(row("Documents").pending, "moving")
+        Assert.equal(row("Documents").pendingPath, "/home/u/Docs", "the chosen folder")
         delay(300, done, function () {
           Assert.equal(row("Documents").pending, "moving", "other path not reached")
           done()

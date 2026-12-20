@@ -2,7 +2,7 @@ const assert = require("node:assert/strict")
 const Cursor = require("../../ui/Cursor.js")
 
 const ROW_PARTS = ["main", "actions", "switch"]
-const ACTIONS = ["open", "reveal", "change", "default", "forget"]
+const ACTIONS = ["open", "change", "default", "forget"]
 
 function tresor(id, extra) {
   return Object.assign({ id: id, kind: "tresor", parts: ROW_PARTS }, extra || {})
@@ -138,8 +138,8 @@ assert.deepEqual(pick(Cursor.move(Cursor.first(L), L, 0, 99)), ["footer", "foote
   p = Cursor.move(p, X, 0, 1)
   assert.deepEqual(pick(p), ["rows", "b", "open"])
   p = Cursor.move(p, X, 1, 0)
-  assert.equal(p.part, "reveal")
-  p = walk(p, X, [[1, 0], [1, 0], [1, 0], [1, 0], [1, 0]])
+  assert.equal(p.part, "change")
+  p = walk(p, X, [[1, 0], [1, 0], [1, 0], [1, 0]])
   assert.equal(p.part, "forget")
   assert.equal(Cursor.activate(p, X).inActions, true)
   // Down leaves the strip for the next row.
@@ -158,7 +158,7 @@ assert.deepEqual(pick(Cursor.move(Cursor.first(L), L, 0, 99)), ["footer", "foote
   assert.deepEqual(pick(Cursor.move(at("footer", "footer", "account"), Y, 0, -1)), ["rows", "b", "open"])
 
   // Collapsing while focus is in the strip falls back to the row's first part.
-  const collapsed = Cursor.normalize(at("rows", "b", "reveal", 1), L)
+  const collapsed = Cursor.normalize(at("rows", "b", "change", 1), L)
   assert.deepEqual(pick(collapsed), ["rows", "b", "main"])
 }
 

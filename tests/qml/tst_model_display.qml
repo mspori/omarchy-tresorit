@@ -42,7 +42,7 @@ TestCase {
     var c = Model.confirmationText({ kind: "merge-folder", tresorName: "Docs", path: "/home/u/D", entryCount: 2 },
       strings.t, strings.tn, f, "/home/u")
     // Names and paths carry invisible break opportunities (U+200B).
-    Assert.equal(c.message.split(String.fromCharCode(0x200B)).join(""), "~/D already contains 2 items. They stay there and will be uploaded to Docs.")
+    Assert.equal(c.message.split(String.fromCharCode(0x200B)).join(""), "Docs will sync to ~/D. Files go directly into this folder. The 2 items already in it stay and are uploaded too.")
     Assert.ok(Model.confirmationText({ kind: "unlink-device" }, strings.t, strings.tn, f).destructive)
   }
 }

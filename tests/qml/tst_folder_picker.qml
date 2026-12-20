@@ -93,7 +93,7 @@ TestCase {
     Assert.ok(c.folderPicker.running)
     Assert.deepEqual(c.folderPicker.lastCommand.slice(0, 4), ["sh", "-c", "exit 1", "zenity"])
     Assert.deepEqual(args(c), ["--file-selection", "--directory",
-      "--title=Choose a folder for Work", "--filename=/home/u/Work/Docs/"])
+      "--title=Choose the folder for Work's files", "--filename=/home/u/Work/Docs/"])
     waitFor(function() { return fin.length === 1 }, done, function() {
       // A remembered folder that is still there.
       Assert.ok(c.requestPicker("Old"))
@@ -119,7 +119,7 @@ TestCase {
     list[2] = available("Archive", { name: "<b>Q1</b> %1 & \"x\"" })
     c.service.tresors = list
     Assert.ok(c.requestPicker("Archive"))
-    Assert.equal(args(c)[2], "--title=Choose a folder for <b>Q1</b> %1 & \"x\"")
+    Assert.equal(args(c)[2], "--title=Choose the folder for <b>Q1</b> %1 & \"x\"'s files")
     waitFor(function() { return fin.length === 1 }, done)
   }
 
@@ -250,7 +250,7 @@ TestCase {
     var c = make("sleep 0.3; exit 1")
     Assert.ok(c.requestPicker("Archive"))
     Assert.ok(!c.requestPicker("Documents"), "a second request while open is refused")
-    Assert.equal(args(c)[2], "--title=Choose a folder for Archive", "the open one is untouched")
+    Assert.equal(args(c)[2], "--title=Choose the folder for Archive's files", "the open one is untouched")
     waitFor(function() { return fin.length === 1 }, done, function() {
       // The refused request reports nothing: the open chooser's own
       // pickerFinished brings the panel back.

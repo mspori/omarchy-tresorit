@@ -107,6 +107,16 @@ Item {
 
   // The body's scrolling list, for the host (as in the Dropbox panel).
   readonly property alias panelFlick: flick
+  // The list has more rows above / below what it shows (the edge fades).
+  // A pixel of slack, so rounding at the bottom doesn't leave a fade.
+  readonly property bool moreAbove: bodyArea.visible && flick.contentY > 1
+  readonly property bool moreBelow: bodyArea.visible
+    && flick.contentY + flick.height < flick.contentHeight - 1
+  readonly property real scrollFadeHeight: Style.space(28)
+  // 0 with reduced motion: the fades then appear and go at once.
+  readonly property int scrollFadeMs: Style.duration(140)
+  // The panel surface the fades blend into.
+  property color fadeColor: Commons.Color.popups.background
   // The item that takes the keys (Panel.qml's PanelKeyCatcher). The dialog
   // hands the focus back to it when it closes, like the agents panel's
   // focusKeys(); without one, to this item's parent.
@@ -735,8 +745,11 @@ Item {
     anchors.bottomMargin: footerSlot.visible ? root.sectionSpacing : 0
     width: parent.width
 
-    // No visible scrollbar (handoff T37): the wheel, a flick or the cursor
-    // scrolls it.
+    // The wheel, a flick or the cursor scrolls it. A soft fade at an edge
+    // with more content past it shows that the list scrolls (handoff T59:
+    // with no hint the user didn't notice the rest of a long list). Not a
+    // ScrollBar: one would take clicks at the right edge, where the row
+    // switches are, and Omarchy's AsNeeded bar shows only while moving.
     Flickable {
       id: flick
       anchors.fill: parent
@@ -768,6 +781,40 @@ Item {
           root._dropMissingExpanded()
         }
       }
+    }
+
+    // Edge fades: plain Rectangles with no MouseArea, drawn over the list,
+    // so clicks and the wheel reach the rows below. They follow contentY,
+    // so they track cursor scrolling as well as the wheel; fading in and
+    // out takes no time with reduced motion (Style.duration).
+    Rectangle {
+      id: fadeTop
+      objectName: "scrollFadeTop"
+      anchors.top: parent.top
+      width: parent.width
+      height: root.scrollFadeHeight
+      opacity: root.moreAbove ? 1 : 0
+      visible: opacity > 0
+      gradient: Gradient {
+        GradientStop { position: 0.0; color: root.fadeColor }
+        GradientStop { position: 1.0; color: Qt.rgba(root.fadeColor.r, root.fadeColor.g, root.fadeColor.b, 0) }
+      }
+      Behavior on opacity { NumberAnimation { duration: root.scrollFadeMs; easing.type: Easing.OutCubic } }
+    }
+
+    Rectangle {
+      id: fadeBottom
+      objectName: "scrollFadeBottom"
+      anchors.bottom: parent.bottom
+      width: parent.width
+      height: root.scrollFadeHeight
+      opacity: root.moreBelow ? 1 : 0
+      visible: opacity > 0
+      gradient: Gradient {
+        GradientStop { position: 0.0; color: Qt.rgba(root.fadeColor.r, root.fadeColor.g, root.fadeColor.b, 0) }
+        GradientStop { position: 1.0; color: root.fadeColor }
+      }
+      Behavior on opacity { NumberAnimation { duration: root.scrollFadeMs; easing.type: Easing.OutCubic } }
     }
   }
 

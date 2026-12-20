@@ -284,12 +284,12 @@ var ENGLISH = {
 
   "confirm.mergeTitle": "Sync into a folder that isn't empty?",
   "confirm.mergeMessage": [
-    "%2 already contains %1 item. It stays there and will be uploaded to %3.",
-    "%2 already contains %1 items. They stay there and will be uploaded to %3."
+    "%3 will sync to %2. Files go directly into this folder. The %1 item already in it stays and is uploaded too.",
+    "%3 will sync to %2. Files go directly into this folder. The %1 items already in it stay and are uploaded too."
   ],
   "confirm.mergeConfirm": "Sync here",
   "confirm.moveTitle": "Move the sync folder?",
-  "confirm.moveMessage": "%1 will sync to %2 from now on. The old folder stays on disk with its files.",
+  "confirm.moveMessage": "%1 will sync to %2. Files go directly into this folder. The old folder stays on disk with its files.",
   "confirm.moveConfirm": "Move",
   "confirm.forgetTitle": "Forget this tresor's folder?",
   "confirm.forgetMessage": "Tresorit will no longer remember %2 as the folder for %1. No files are deleted.",
@@ -618,13 +618,22 @@ var ROW_PENDING_KEYS = {
 // marker, no words). Examples:
 //   ~/Tresorit/Documents · Up to date      ~/Work/Docs · 3 files left
 //   Not on this device                     Last folder ~/Old isn't available
-//   Starting sync…                         (pending rows: the label only)
+//   ~/Tresorit/Documents · Starting sync…  (enabling or moving: the target)
+//   Stopping sync…                         (other pending rows: the label only)
 function tresorMeta(row, home, tr, trn, fmt) {
   var r = row || {}
   var L = lookups(tr, trn, fmt)
   var pendingKey = own(ROW_PENDING_KEYS, rowPending(r))
   if (pendingKey !== undefined) {
     var label = L.t(pendingKey)
+    // Enabling and moving name the folder they sync to (pendingPath, §10),
+    // so a sync that needs no confirmation still shows where it goes.
+    var state = rowPending(r)
+    var target = state === "enabling" || state === "moving" ? text(r.pendingPath) : ""
+    if (target !== "") {
+      var to = shortPath(target, home)
+      return { text: L.t("tresor.meta", [to, label]), location: to, status: label, custom: false, urgent: false }
+    }
     return { text: label, location: "", status: label, custom: false, urgent: false }
   }
 
@@ -720,7 +729,6 @@ function pickerStartFolder(row, syncRoot, home) {
 //            somewhere other than the default location
 //   custom   pick a folder, then enableSync(id, path)
 //   open     openTresor(id)          synced, or a remembered folder still there
-//   reveal   showTresorInFiles(id)   same
 //   change   pick a folder, then moveSync(id, path)   canMove
 //   default  useDefaultLocation(id)  synced outside the default location
 //   forget   forgetFolder(id)        canForget
@@ -739,7 +747,7 @@ function tresorActions(row, running) {
     if (text(r.defaultPath) !== "" && target !== text(r.defaultPath)) out.push("syncDefault")
     out.push("custom")
   }
-  if (synced || usableLinked) out.push("open", "reveal")
+  if (synced || usableLinked) out.push("open")
   if (synced && canChange && r.canMove === true) {
     out.push("change")
     if (r.usesDefaultPath === false && text(r.defaultPath) !== "") out.push("default")

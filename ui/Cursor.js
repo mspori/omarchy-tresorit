@@ -14,7 +14,7 @@
 //           { id: "tabs", parts: ["tresors", "activity"], current: "activity" } ] },
 //       { id: "rows", items: [
 //           { id: "t1", kind: "tresor", parts: ["main", "actions", "switch"],
-//             actions: ["open", "reveal", "change", "default", "forget"] },
+//             actions: ["open", "change", "default", "forget"] },
 //           { id: "t2", kind: "tresor", parts: ["main", "actions", "switch"] } ] },
 //       { id: "footer", items: [
 //           { id: "footer", parts: ["drive", "openApp", "signOut"] } ] }

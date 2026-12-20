@@ -383,6 +383,7 @@ account: string
 restrictionState: string
 syncRoot: string
 tresors: var                // snapshot rows + row.pending: "" | "enabling" | "disabling" | "moving" | "forgetting"
+                            //   + row.pendingPath: target folder while enabling/moving, else ""
 totals: var                 // {filesLeft, errors, syncedCount, tresorCount}
 progress: real              // 0..1 while syncing, -1 unknown
 activeFiles: var
@@ -407,7 +408,6 @@ mountDrive(), unmountDrive(), openDrive()
 signIn(method)              // "email" | "sso"; starts the daemon first if needed
 signOut(), unlinkDevice()
 openTresor(tresorId)        // xdg-open the folder
-showTresorInFiles(tresorId) // uwsm-app -- folio <folder>
 openFile(row), showFileInFiles(row)
 openApp()                   // launch Tresorit GUI (snapshot appPath)
 clearError()
@@ -444,7 +444,7 @@ The logo is pixel art in a single theme colour; `idle` has no overlay.
 ├──────────────────────────────────────┤
 │ SYNCED                               │
 │ ▣ Documents                [⋯] (on)  │ meta: "~/Tresorit/Documents · Up to date"
-│   ↳ Open · Show in Files · Change location… · Use default · Forget
+│   ↳ Open · Change location… · Use default · Forget
 │ AVAILABLE                            │
 │ ▢ Archive                       (off)│ meta: "Not on this device"
 ├──────────────────────────────────────┤

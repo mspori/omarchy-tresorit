@@ -60,14 +60,15 @@ TestCase {
     Assert.deepEqual(launches, [], what + " launches nothing")
   }
 
-  function test_open_and_show_tresor(done) {
+  // A tresor folder is only opened: "Show in Files" opened the same thing
+  // and was removed (T59). Files keep showFileInFiles.
+  function test_open_tresor(done) {
     makeService("idle.json")
     waitFor(loaded, done, function () {
       Assert.equal(service.openTresor("Documents"), true)
-      Assert.equal(service.showTresorInFiles("Documents"), true)
+      Assert.equal(service.showTresorInFiles, undefined, "no showTresorInFiles")
       Assert.deepEqual(launches, [
-        ["uwsm-app", "--", "xdg-open", "/home/u/Tresorit/Documents"],
-        ["uwsm-app", "--", "folio", "/home/u/Tresorit/Documents"]
+        ["uwsm-app", "--", "xdg-open", "/home/u/Tresorit/Documents"]
       ])
       done()
     })
@@ -94,11 +95,10 @@ TestCase {
       launches = []
       expectNoLaunch(service.openTresor("Unusable"), "unusable linked path")
       expectNoLaunch(service.openTresor("Relative"), "relative sync path")
-      expectNoLaunch(service.showTresorInFiles("Option"), "option-like paths")
+      expectNoLaunch(service.openTresor("Option"), "option-like paths")
       expectNoLaunch(service.openTresor("Root"), "root as tresor path")
-      expectNoLaunch(service.showTresorInFiles("Root"), "root as tresor path in files")
       expectNoLaunch(service.openTresor("Photos"), "unknown tresor")
-      expectNoLaunch(service.showTresorInFiles(""), "empty id")
+      expectNoLaunch(service.openTresor(""), "empty id")
       done()
     })
   }

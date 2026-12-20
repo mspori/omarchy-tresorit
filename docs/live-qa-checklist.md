@@ -74,7 +74,7 @@ Create the test tresor in the Tresorit app first and put 3–5 small files in it
 | # | Do | Should happen | Result |
 |---|---|---|---|
 | 3.1 | Make sure `~/Tresorit/<name>` doesn't exist yet. Open the panel and press **R**. | The test tresor shows under AVAILABLE, "Not on this device". | |
-| 3.2 | Turn on the test tresor's switch. | One click and no dialog. "Starting sync…", then it moves to SYNCED with "~/Tresorit/`<name>`". | |
+| 3.2 | Turn on the test tresor's switch. | One click and no dialog. "~/Tresorit/`<name>` · Starting sync…", then it moves to SYNCED with "~/Tresorit/`<name>`". | |
 | 3.3 | Watch the header and the bar while it downloads. | "Syncing N files" with a progress bar, which disappears when done. The bar icon shows the animated arrows. Tooltip "Tresorit: syncing". | |
 | 3.4 | Open the Activity tab while it downloads. | Under SYNCING NOW: the files, each with "downloading" and a percent or size. | |
 | 3.5 | When done, look at the Activity tab again. | "Nothing is syncing". Under RECENT: the test files, newest first, with the tresor name and a time. | |
@@ -86,7 +86,7 @@ Create the test tresor in the Tresorit app first and put 3–5 small files in it
 | # | Do | Should happen | Result |
 |---|---|---|---|
 | 4.1 | Click the synced test tresor's row. | Its folder opens in the default file manager. | |
-| 4.2 | ⋯ → "Show in Files". | Folio opens on the folder. | |
+| 4.2 | ⋯ on the synced test tresor. | The strip offers "Open folder" (it opens the folder) and no "Show in Files". | |
 | 4.3 | Activity tab → click a recent file. | The file opens in its default app. | |
 | 4.4 | Activity tab → "Show in folder" on a recent file. | Folio opens on the file's folder. | |
 | 4.5 | Footer → "Open Tresorit". | The Tresorit app opens. | |
@@ -98,7 +98,7 @@ tresor (`<name2>`), or skip and do 9.4 instead.
 
 | # | Do | Should happen | Result |
 |---|---|---|---|
-| 5.1 | `mkdir -p ~/Tresorit/<name2> && echo hi > ~/Tresorit/<name2>/note.txt`, then turn on `<name2>`'s switch. | Dialog "Sync into a folder that isn't empty?" saying the folder already contains 1 item. | |
+| 5.1 | `mkdir -p ~/Tresorit/<name2> && echo hi > ~/Tresorit/<name2>/note.txt`, then turn on `<name2>`'s switch. | Dialog "Sync into a folder that isn't empty?" naming the full folder path, saying files go directly into it and that the 1 item already in it is uploaded too. | |
 | 5.2 | Press "Cancel". | Nothing changes. `<name2>` stays under AVAILABLE. `note.txt` is still there. | |
 | 5.3 | Turn it on again and press "Sync here". | It syncs into `~/Tresorit/<name2>`. `note.txt` is uploaded and shows in the Tresorit app. | |
 
@@ -106,9 +106,9 @@ tresor (`<name2>`), or skip and do 9.4 instead.
 
 | # | Do | Should happen | Result |
 |---|---|---|---|
-| 6.1 | `mkdir ~/qa-custom-folder`. Test tresor ⋯ → "Change location…" | A Zenity folder chooser titled "Choose a folder for `<name>`". | |
+| 6.1 | `mkdir ~/qa-custom-folder`. Test tresor ⋯ → "Change location…" | A Zenity folder chooser titled "Choose the folder for `<name>`'s files". | |
 | 6.2 | Pick `~/qa-custom-folder`. | Dialog "Move the sync folder?". | |
-| 6.3 | Press "Move". | "Moving…", then the row shows `~/qa-custom-folder`. The files appear there. The old `~/Tresorit/<name>` is still on disk with its files. | |
+| 6.3 | Press "Move". | "~/qa-custom-folder · Moving…", then the row shows `~/qa-custom-folder`. The files appear there. The old `~/Tresorit/<name>` is still on disk with its files. | |
 | 6.4 | ⋯ → "Use default location". | The move dialog again, naming `~/Tresorit/<name>`. Press "Move". The row shows `~/Tresorit/<name>` again. | |
 | 6.5 | Open "Change location…" and close Zenity without picking. | Nothing changes and no error appears. | |
 

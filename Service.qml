@@ -493,7 +493,9 @@ Item {
     _publishTresors()
   }
 
-  // The exposed rows: snapshot rows plus `pending` ("" when none).
+  // The exposed rows: snapshot rows plus `pending` ("" when none) and
+  // `pendingPath`, the folder an enabling or moving row is headed for, so
+  // the row can name it while the action runs (handoff T59).
   function _publishTresors() {
     const rows = []
     for (let i = 0; i < _snapshotTresors.length; i++) {
@@ -502,6 +504,7 @@ Item {
       for (const k in source) row[k] = source[k]
       const opt = _tresorOpt[str(source.id)]
       row.pending = opt ? opt.pending : ""
+      row.pendingPath = opt ? _pendingFolder(opt, source) : ""
       rows.push(row)
     }
     tresors = rows
@@ -579,6 +582,16 @@ Item {
     const x = str(a).replace(/\/+$/, "")
     const y = str(b).replace(/\/+$/, "")
     return x !== "" && x === y
+  }
+
+  // Where an enabling or moving tresor will sync: the folder the action
+  // named, else (enable without one) the remembered or default folder the
+  // helper picks (contracts §9), or the default for "use default"; "" for
+  // other actions.
+  function _pendingFolder(opt, row) {
+    if (opt.pending === "enabling") return str(opt.path) !== "" ? str(opt.path) : Model.rowTargetFolder(row)
+    if (opt.pending === "moving") return opt.useDefault ? str(row.defaultPath) : str(opt.path)
+    return ""
   }
 
   function _findSnapshotTresor(id) {
@@ -1178,7 +1191,6 @@ Item {
   }
 
   function openTresor(tresorId) { return _openPath(_tresorPath(tresorId)) }
-  function showTresorInFiles(tresorId) { return _showInFiles(_tresorPath(tresorId)) }
   function openFile(row) { return _openPath(_filePath(row)) }
   // folio selects the file in its folder, as in the Dropbox panel.
   function showFileInFiles(row) { return _showInFiles(_filePath(row)) }

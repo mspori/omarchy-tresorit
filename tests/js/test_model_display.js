@@ -321,6 +321,15 @@ for (const [pending, label] of Object.entries(PENDING_ROW)) {
   assert.deepEqual(meta(synced("D", { pending })), { text: label, location: "", status: label, custom: false, urgent: false })
 }
 assert.equal(meta(synced("D", { pending: "bogus" })).text, "~/Tresorit/D · Up to date")
+// Enabling and moving name the folder they go to (pendingPath, T59): a sync
+// with no confirmation still shows where the files will land. The location
+// is a part of its own, so the view elides the path and keeps the label.
+assert.deepEqual(meta(row("A", { pending: "enabling", pendingPath: HOME + "/Tresorit/A" })),
+  { text: "~/Tresorit/A · Starting sync…", location: "~/Tresorit/A", status: "Starting sync…", custom: false, urgent: false })
+assert.equal(meta(synced("D", { pending: "moving", pendingPath: "/mnt/x/D" })).text, "/mnt/x/D · Moving…")
+// Other pending states ignore it.
+assert.equal(meta(synced("D", { pending: "disabling", pendingPath: HOME + "/Tresorit/D" })).text, "Stopping sync…")
+assert.equal(meta(row("A", { pending: "forgetting", pendingPath: HOME + "/A" })).text, "Forgetting folder…")
 
 // Markup and placeholder-looking names and paths pass through untouched.
 const evil = synced("<b>x</b>", { syncPath: HOME + "/<i>%2 $& %1</i>", usesDefaultPath: false, transfer: { status: "syncing", filesLeft: 2, errors: 0 } })
@@ -362,28 +371,29 @@ assert.deepEqual(sw(undefined, true), { visible: false, checked: false, enabled:
 {
   const acts = Model.tresorActions
   const linked = { linkedPath: "/home/u/Work/Old", linkedPathUsable: true, usesDefaultPath: false }
-  // Synced at the default location: no "use default".
-  assert.deepEqual(acts(synced("D", { canMove: true }), true), ["open", "reveal", "change"])
+  // Synced at the default location: no "use default". No "Show in Files"
+  // (T59): it opened the same as "Open folder".
+  assert.deepEqual(acts(synced("D", { canMove: true }), true), ["open", "change"])
   // Synced to a custom folder.
-  assert.deepEqual(acts(synced("D", { canMove: true, usesDefaultPath: false }), true), ["open", "reveal", "change", "default"])
-  assert.deepEqual(acts(synced("D", { canMove: false, usesDefaultPath: false }), true), ["open", "reveal"], "no move rights")
+  assert.deepEqual(acts(synced("D", { canMove: true, usesDefaultPath: false }), true), ["open", "change", "default"])
+  assert.deepEqual(acts(synced("D", { canMove: false, usesDefaultPath: false }), true), ["open"], "no move rights")
   // Available: syncing comes first.
   assert.deepEqual(acts(row("A"), true), ["sync", "custom"])
   // Remembered somewhere other than the default: the default is offered too.
   assert.deepEqual(acts(row("A", Object.assign({ canForget: true }, linked)), true),
-    ["sync", "syncDefault", "custom", "open", "reveal", "forget"])
+    ["sync", "syncDefault", "custom", "open", "forget"])
   // Remembered at the default location: once is enough.
   assert.deepEqual(acts(row("A", { linkedPath: row("A").defaultPath, linkedPathUsable: true }), true),
-    ["sync", "custom", "open", "reveal"])
+    ["sync", "custom", "open"])
   // A remembered folder that is gone: nothing to open, still forgettable.
   assert.deepEqual(acts(row("A", { linkedPath: "/home/u/Gone", linkedPathUsable: false, canForget: true }), true),
     ["sync", "custom", "forget"])
   assert.deepEqual(acts(row("A", { canEnable: false }), true), [], "nothing applies")
   // Paused: no changes that need the daemon; opening and forgetting stay.
-  assert.deepEqual(acts(synced("D", { canMove: true, usesDefaultPath: false }), false), ["open", "reveal"])
-  assert.deepEqual(acts(row("A", Object.assign({ canForget: true }, linked)), false), ["open", "reveal", "forget"])
+  assert.deepEqual(acts(synced("D", { canMove: true, usesDefaultPath: false }), false), ["open"])
+  assert.deepEqual(acts(row("A", Object.assign({ canForget: true }, linked)), false), ["open", "forget"])
   // While an action runs: no changes at all.
-  assert.deepEqual(acts(synced("D", { canMove: true, pending: "moving" }), true), ["open", "reveal"])
+  assert.deepEqual(acts(synced("D", { canMove: true, pending: "moving" }), true), ["open"])
   assert.deepEqual(acts(row("A", { pending: "enabling", canForget: true }), true), [])
   assert.deepEqual(acts(undefined, true), [])
   assert.equal(Model.rowTargetFolder(row("A", linked)), "/home/u/Work/Old")
@@ -403,15 +413,15 @@ const base = { tresorId: "docs", tresorName: "Documents", path: HOME + "/Tresori
 
 const merge = ct(Object.assign({}, base, { kind: "merge-folder", entryCount: 14 }))
 assert.equal(merge.title, "Sync into a folder that isn't empty?")
-assert.equal(plain(merge.message), "~/Tresorit/Documents already contains 14 items. They stay there and will be uploaded to Documents.")
+assert.equal(plain(merge.message), "Documents will sync to ~/Tresorit/Documents. Files go directly into this folder. The 14 items already in it stay and are uploaded too.")
 assert.equal(merge.confirmLabel, "Sync here")
 assert.equal(merge.destructive, false)
 assert.equal(plain(ct(Object.assign({}, base, { kind: "merge-folder", entryCount: 1 })).message),
-  "~/Tresorit/Documents already contains 1 item. It stays there and will be uploaded to Documents.")
+  "Documents will sync to ~/Tresorit/Documents. Files go directly into this folder. The 1 item already in it stays and is uploaded too.")
 
 const move = ct(Object.assign({}, base, { kind: "move-folder", path: HOME + "/Work/Docs" }))
 assert.equal(move.title, "Move the sync folder?")
-assert.equal(plain(move.message), "Documents will sync to ~/Work/Docs from now on. The old folder stays on disk with its files.")
+assert.equal(plain(move.message), "Documents will sync to ~/Work/Docs. Files go directly into this folder. The old folder stays on disk with its files.")
 assert.equal(move.confirmLabel, "Move")
 assert.equal(move.destructive, false)
 
@@ -443,7 +453,7 @@ assert.equal(ct(null), null)
 assert.equal(ct(undefined), null)
 // Without home the path stays absolute; without a name the id stands in.
 assert.equal(plain(Model.confirmationText({ kind: "move-folder", tresorId: "t1", path: "/home/u/X" }).message),
-  "t1 will sync to /home/u/X from now on. The old folder stays on disk with its files.")
+  "t1 will sync to /home/u/X. Files go directly into this folder. The old folder stays on disk with its files.")
 // Markup and placeholders in names and paths pass through untouched.
 assert.equal(plain(ct({ kind: "forget-folder", tresorName: "<b>%2</b>", path: "/p/$&%1" }).message),
   "Tresorit will no longer remember /p/$&%1 as the folder for <b>%2</b>. No files are deleted.")
@@ -467,7 +477,7 @@ assert.equal(plain(ct({ kind: "forget-folder", tresorName: "<b>%2</b>", path: "/
 
 // Break opportunities: after each "/" (not a trailing one) and inside long
 // runs; the characters shown stay the same.
-assert.ok(move.message.indexOf(" to ~/" + ZWSP + "Work/" + ZWSP + "Docs from") >= 0, move.message)
+assert.ok(move.message.indexOf(" to ~/" + ZWSP + "Work/" + ZWSP + "Docs. Files") >= 0, move.message)
 assert.equal(Model.breakable("/a/b/"), "/" + ZWSP + "a/" + ZWSP + "b/")
 assert.equal(Model.breakable("short name"), "short name")
 assert.equal(Model.breakable(""), "")

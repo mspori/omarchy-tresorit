@@ -181,7 +181,7 @@
   "lastError": null,
   "notice": null,
   "pendingConfirmation": null,
-  "_comment": "Action strip of a tresor that stopped syncing but whose folder is remembered: sync back there first, custom folder, open, show, forget",
+  "_comment": "Action strip of a tresor that stopped syncing but whose folder is remembered: sync back there first, custom folder, open, forget",
   "ui": {
     "expandedTresorId": "Old Backups"
   }

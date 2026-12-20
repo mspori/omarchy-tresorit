@@ -103,11 +103,13 @@ safety behaviours they tested live on in `tests/helper/` (ports are marked
 ## 2. Helper invocation
 
 ```
-python3 -I <plugin>/helper.py [--sync-root PATH] [--recent-limit N] <command> [args]
+python3 -I -B <plugin>/helper.py [--sync-root PATH] [--recent-limit N] <command> [args]
 ```
 
 `-I` keeps the script's directory off `sys.path`, so `helper.py` inserts its own
-directory before importing `tresorit_helper`. stdout is always exactly one JSON
+directory before importing `tresorit_helper`. `-B` just keeps the plugin folder
+clean: no `__pycache__` is written next to the code. (The shell already ignores
+`__pycache__` and hidden entries when it watches plugin folders.) stdout is always exactly one JSON
 object (except `login`, which is interactive). Diagnostics go to stderr.
 
 *Why `-I`:* isolated mode ignores `PYTHON*` environment variables and the
@@ -485,7 +487,7 @@ used keys and catalog keys match.
 |---|---|
 | Open folder/file | `uwsm-app -- xdg-open <path>` |
 | Show in file manager | `uwsm-app -- folio <path>` |
-| Terminal login | `uwsm-app -- xdg-terminal-exec --app-id=org.omarchy.terminal "--title=Tresorit Login" --hold -- python3 -I <plugin>/helper.py login --method <m>` |
+| Terminal login | `uwsm-app -- xdg-terminal-exec --app-id=org.omarchy.terminal "--title=Tresorit Login" --hold -- python3 -I -B <plugin>/helper.py login --method <m>` |
 | Custom folder picker | `zenity --file-selection --directory --title=… --filename=<start>/` |
 | Notification | `omarchy-notification-send -g <glyph> [-u critical] <headline> [description] [--exec omarchy-shell mspori.tresorit open]` |
 | Tresorit app | `uwsm-app -- <appPath>` |

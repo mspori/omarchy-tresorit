@@ -143,6 +143,14 @@ step_js() {
   return "$rc"
 }
 
+# 2b. dev-install tests -------------------------------------------------------
+# Runs tools/dev-install.sh in made-up homes with a clean environment.
+step_dev_install() {
+  [[ -f tests/tools/test_dev_install.sh ]] || { skip "tests/tools/test_dev_install.sh not present"; return; }
+  bash tests/tools/test_dev_install.sh | grep -v '^ok '
+  return "${PIPESTATUS[0]}"
+}
+
 # 3. QML tests --------------------------------------------------------------
 step_qml_tests() {
   ((fast)) && { skip "--fast"; return; }
@@ -242,6 +250,7 @@ step_validate() {
 
 run_step "Python tests" step_python
 run_step "JS tests" step_js
+run_step "dev-install" step_dev_install
 run_step "QML tests" step_qml_tests
 run_step "lint-text" step_lint_text
 run_step "lint-i18n" step_lint_i18n

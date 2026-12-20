@@ -26,7 +26,7 @@ Item {
   property bool activityVisible: false
 
   // The helper as an argument list. Tests point this at a fake helper.
-  property var helperCommand: ["python3", "-I", localPath(Qt.resolvedUrl("helper.py"))]
+  property var helperCommand: ["python3", "-I", "-B", localPath(Qt.resolvedUrl("helper.py"))]
 
   // Startup ramp: after login the daemon is often still starting, so poll
   // every startupRampIntervalMs until `running` is true, for at most

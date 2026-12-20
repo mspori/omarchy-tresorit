@@ -11,10 +11,6 @@
   "restrictionState": "",
   "appPath": "",
   "syncRoot": "/home/u/Tresorit",
-  "drive": {
-    "mounted": false,
-    "path": ""
-  },
   "tresors": [],
   "totals": {
     "filesLeft": 0,

@@ -39,7 +39,6 @@ TOP_LEVEL: dict[str, Any] = {
     "restrictionState": str,
     "appPath": str,
     "syncRoot": str,
-    "drive": dict,
     "tresors": list,
     "totals": dict,
     "activeFiles": list,
@@ -47,7 +46,6 @@ TOP_LEVEL: dict[str, Any] = {
     "tresorsLoading": bool,
     "error": (dict, type(None)),
 }
-DRIVE = {"mounted": bool, "path": str}
 TRESOR = {
     "id": str,
     "name": str,
@@ -100,7 +98,6 @@ def schema_problems(payload: Any) -> list[str]:
         problems.append("schema != 3")
     if payload["phase"] not in snapshot.PHASES:
         problems.append(f"unknown phase {payload['phase']!r}")
-    check(payload["drive"], DRIVE, "drive")
     check(payload["totals"], TOTALS, "totals")
     if payload["error"] is not None:
         check(payload["error"], ERROR, "error")
@@ -119,7 +116,6 @@ class SchemaChecker(unittest.TestCase):
             "schema": 3, "ok": True, "snapshotValid": True, "installed": True, "running": True,
             "authenticated": True, "phase": "idle", "account": "user@example.com",
             "accountKey": "k", "restrictionState": "", "appPath": "", "syncRoot": "/home/u/Tresorit",
-            "drive": {"mounted": False, "path": ""},
             "tresors": [{
                 "id": "Documents", "name": "Documents", "rawName": "Documents",
                 "owner": "user@example.com", "synced": True, "syncPath": "/a", "linkedPath": "/a",
@@ -377,10 +373,12 @@ class Phases(StatusCase):
         self.assertEqual(calls[0], ["-p", "status"])
         self.assertEqual(sorted(calls[1:]), [["-p", "transfers"], ["-p", "tresors"]])
 
-    def test_drive_mounted(self) -> None:
-        payload = self.phase_of("drive-mounted")
-        self.assertEqual(payload["drive"], {"mounted": True, "path": "/home/u/TresoritDrive"})
-        self.assertEqual(payload["phase"], "idle")
+    def test_mount_path_line_is_read_but_not_published(self) -> None:
+        self.fake.update(drive="/home/u/TresoritDrive")
+        payload = self.status()
+        self.assertTrue(payload["running"])
+        self.assertNotIn("drive", payload)
+        self.assertNotIn("TresoritDrive", json.dumps(payload))
 
     def test_sync_root_and_app_path(self) -> None:
         payload = self.status("--sync-root", "~/Sync")

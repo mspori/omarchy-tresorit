@@ -230,7 +230,7 @@ class FileTransfersFixtureTests(unittest.TestCase):
         )
 
     def test_idle_scenarios_are_empty(self) -> None:
-        for scenario in ("live", "errors", "duplicates", "drive-mounted", "many-tresors"):
+        for scenario in ("live", "errors", "duplicates", "many-tresors"):
             with self.subTest(scenario=scenario):
                 warnings: list[ParseWarning] = []
                 self.assertEqual(parse_file_transfers(fixture(scenario, "transfers-files"), warnings), [])

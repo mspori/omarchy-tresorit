@@ -72,8 +72,6 @@ TestCase {
     c.handleMove(0, 1)
     Assert.equal(at(c), "rows:Documents:main")
     c.handleMove(0, 3)
-    Assert.equal(at(c), "footer:drive:switch")
-    c.handleMove(0, 1)
     Assert.equal(at(c), "footer:account:openApp")
     c.handleMove(0, 1)
     Assert.equal(at(c), "footer:account:openApp", "stays at the bottom")
@@ -214,7 +212,7 @@ TestCase {
 
   function test_scrolls_focused_row_into_view(done) {
     var c = make({ tresors: many(30) })
-    c.maxHeight = 400  // room for the footer (Drive, account) and a few rows
+    c.maxHeight = 400  // room for the footer and a few rows
     // Straight after creation: rows not laid out, Flickable not at its height.
     c.showCursorAt({ section: "rows", id: "T29" })
     waitFor(function() { return c.panelFlick.contentY > 0 && cursorInView(c) }, done, function() {
@@ -238,7 +236,7 @@ TestCase {
   // A data change moves the focused row off screen: the list follows it.
   function test_follows_row_moved_by_data_change(done) {
     var c = make({ tresors: many(30) })
-    c.maxHeight = 400  // room for the footer (Drive, account) and a few rows
+    c.maxHeight = 400  // room for the footer and a few rows
     c.showCursorAt({ section: "rows", id: "T01" })
     waitFor(function() { return cursorInView(c) }, done, function() {
       Assert.equal(c.panelFlick.contentY, 0)
@@ -342,7 +340,7 @@ TestCase {
   // out, not at y=0, or the list jumps to the top and back.
   function test_data_change_keeps_scroll_with_keyboard_cursor(done) {
     var c = make({ tresors: many(30) })
-    c.maxHeight = 400  // room for the footer (Drive, account) and a few rows
+    c.maxHeight = 400  // room for the footer and a few rows
     c.showCursorAt({ section: "rows", id: "T15" })
     waitFor(function() { return c.panelFlick.contentY > 0 && cursorInView(c) }, done, function() {
       var start = c.panelFlick.contentY
@@ -366,7 +364,7 @@ TestCase {
   // neither move the cursor nor scroll.
   function test_data_change_under_resting_pointer(done) {
     var c = make({ tresors: many(30) })
-    c.maxHeight = 400  // room for the footer (Drive, account) and a few rows
+    c.maxHeight = 400  // room for the footer and a few rows
     c.showCursorAt({ section: "rows", id: "T15" })
     waitFor(function() { return c.panelFlick.contentY > 0 && cursorInView(c) }, done, function() {
       // The pointer moves onto T12 and stops there.
@@ -408,7 +406,7 @@ TestCase {
   // snapshot must not pull the list back to the cursor.
   function test_manual_scroll_not_undone_by_data_change(done) {
     var c = make({ tresors: many(30) })
-    c.maxHeight = 400  // room for the footer (Drive, account) and a few rows
+    c.maxHeight = 400  // room for the footer and a few rows
     c.showCursorAt({ section: "rows", id: "T15" })
     waitFor(function() { return c.panelFlick.contentY > 0 && cursorInView(c) }, done, function() {
       var flick = c.panelFlick

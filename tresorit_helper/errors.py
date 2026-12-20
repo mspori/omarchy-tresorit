@@ -83,10 +83,6 @@ CLI_ERRORS: dict[str, tuple[str, str]] = dict([
         "CLIForbiddenByPolicy",
         "Your company's Tresorit settings don't allow this. Ask your administrator if you need it.",
     ),
-    _cli(
-        "CLIInvalidDriveMountPath",
-        "Tresorit Drive can't use this folder. Choose a different folder.",
-    ),
     _cli("CLIInvalidSyncPath", "Tresorit can't sync to this folder. Choose a different folder."),
     _cli("CLIInvalidTresorId", "This tresor no longer exists."),
     _cli("CLIInvalidTwoFactor", "The verification code is wrong or has expired. Enter a new code."),
@@ -201,19 +197,6 @@ PLUGIN_ERRORS: dict[str, tuple[str, str]] = dict([
         "pathSameAsCurrent",
         "This tresor already syncs to this folder. Choose a different folder to move it to.",
     ),
-    # Tresorit Drive folder (paths.validate_drive_folder).
-    _plugin(
-        "driveFolderNotEmpty",
-        "Tresorit Drive needs an empty folder. Choose an empty folder or a new one.",
-    ),
-    _plugin(
-        "driveOverlapsTresor",
-        "Tresorit Drive can't be inside your Tresorit folders or contain them. Choose a different folder.",
-    ),
-    _plugin(
-        "driveNeedsFuse",
-        "Tresorit Drive needs FUSE 2 on this computer. Install the fuse2 package, then try again.",
-    ),
     _plugin("folderChanged", "The folder changed since you confirmed. Try again."),
     _plugin(
         "syncRootInvalid",
@@ -294,13 +277,9 @@ def cli_error_detail(error: CliError) -> str:
     return detail
 
 
-def from_cli_error(error: CliError, code: str | None = None) -> PluginError:
-    """Map a parsed CLI error (or a `plugin.*` error from `cli.run`).
-
-    `code` overrides the reported code (a caller that recognised the trace,
-    say); `detail` still describes the CLI's own error.
-    """
-    return PluginError(code or error.code, cli_error_detail(error))
+def from_cli_error(error: CliError) -> PluginError:
+    """Map a parsed CLI error (or a `plugin.*` error from `cli.run`)."""
+    return PluginError(error.code, cli_error_detail(error))
 
 
 def all_message_keys() -> list[str]:

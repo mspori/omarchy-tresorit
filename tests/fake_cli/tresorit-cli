@@ -51,7 +51,6 @@ DESCRIPTIONS: dict[str, str] = {
     "CLIDaemonNotRunning": "The Tresorit daemon is not running",
     "CLIFileAlreadyExists": "A file or directory with this name already exists",
     "CLIForbiddenByPolicy": "This action is forbidden by your company's policy",
-    "CLIInvalidDriveMountPath": "The specified Drive mount path is invalid",
     "CLIInvalidSyncPath": "The specified sync path is invalid",
     "CLIInvalidTresorId": "The specified Tresor doesn't exist",
     "CLIInvalidTwoFactor": "Invalid two factor authentication code",
@@ -73,38 +72,25 @@ DESCRIPTIONS: dict[str, str] = {
 
 GLOBAL_FLAGS = {"-p", "--porcelain"}
 VALUE_OPTIONS = {
-    "--start", "--stop", "--path", "--tresor", "--mount", "--email",
+    "--start", "--stop", "--path", "--tresor", "--email",
     "--password", "--totp", "--order-by",
 }
 FLAG_OPTIONS = {
-    "--files", "--unmount", "--unlink", "--wipe", "--sso", "--sso-force",
+    "--files", "--unlink", "--wipe", "--sso", "--sso-force",
     "--password-on-stdin", "--status", "--dont-remember-me", "--list",
 }
 COMMANDS = {
-    "status", "tresors", "transfers", "start", "stop", "sync", "drive",
+    "status", "tresors", "transfers", "start", "stop", "sync",
     "logout", "login", "logging", "proxy",
 }
 
 
 class CliError(Exception):
-    def __init__(
-        self, code: str, description: str | None = None, exit_code: int = 1, trace: str = "-"
-    ):
+    def __init__(self, code: str, description: str | None = None):
         super().__init__(code)
         self.code = code
         self.description = description if description is not None else DESCRIPTIONS.get(code, code)
-        self.exit_code = exit_code
-        self.trace = trace
-
-
-# What the real CLI (3.5.1303) answered in T50 to `drive --mount` on a machine
-# without FUSE 2: exit 2, after creating the mount folder. The porcelain
-# layout (tab, trace on one line) is assumed; see
-# tests/fixtures/cli/drive-errors/drive-mount-no-fuse.*.
-NO_FUSE_TRACE = (
-    '["AsyncAPILibraryNotFound","drive_commands.cpp",60,{},'
-    '[["AsyncAPILibraryNotFound","async_tresorit.hpp",251,{},[],{}]],{}]'
-)
+        self.exit_code = 1
 
 
 class UsageError(Exception):
@@ -159,8 +145,8 @@ def guard(path: str, what: str) -> str:
     return real
 
 
-def error_text(code: str, description: str, trace: str = "-") -> str:
-    return f"Error code:\t{code}\nDescription:\t{description}\nTrace:\t{trace}\n"
+def error_text(code: str, description: str) -> str:
+    return f"Error code:\t{code}\nDescription:\t{description}\nTrace:\t-\n"
 
 
 # ---------------------------------------------------------------- arguments
@@ -522,37 +508,6 @@ def cmd_sync(state: dict[str, Any], options: dict[str, Any]) -> str:
     return ""
 
 
-def cmd_drive(state: dict[str, Any], options: dict[str, Any]) -> str:
-    mounting = "--mount" in options
-    if mounting == bool(options.get("--unmount")):
-        raise UsageError("drive needs exactly one of --mount or --unmount")
-    require_login(state)
-    if not mounting:
-        state["drive"] = ""
-        return ""
-    raw_path = options["--mount"]
-    if not raw_path or not os.path.isabs(raw_path):
-        raise CliError("CLIInvalidDriveMountPath")
-    path = os.path.normpath(raw_path)
-    real = guard(path, "Drive mount path")
-    for tresor in tresors(state):
-        sync_path = tresor.get("syncPath")
-        if sync_path and inside(path, sync_path):
-            raise CliError("CLIInvalidDriveMountPath")
-    if not os.path.isdir(real):
-        if not os.path.isdir(os.path.dirname(real)) or os.path.lexists(real):
-            raise CliError("CLIInvalidDriveMountPath")
-        try:
-            os.mkdir(real)
-        except OSError:
-            raise CliError("CLIInvalidDriveMountPath") from None
-    if state.get("driveNeedsFuse"):
-        # Like the real CLI: the folder is created, then the mount fails.
-        raise CliError("UnexpectedError", "unexpected error", exit_code=2, trace=NO_FUSE_TRACE)
-    state["drive"] = path
-    return ""
-
-
 def cmd_logout(state: dict[str, Any], options: dict[str, Any]) -> str:
     if options.get("--wipe"):
         raise UsageError("--wipe is never supported by the fake")
@@ -638,7 +593,6 @@ HANDLERS = {
     "start": cmd_start,
     "stop": cmd_stop,
     "sync": cmd_sync,
-    "drive": cmd_drive,
     "logout": cmd_logout,
     "login": cmd_login,
     "logging": cmd_logging,
@@ -740,7 +694,7 @@ def run(argv: list[str]) -> int:
                 if command not in READ_ONLY:
                     store.dirty = True
             except CliError as error:
-                stdout = error_text(error.code, error.description, error.trace)
+                stdout = error_text(error.code, error.description)
                 exit_code = error.exit_code
             except UsageError as error:
                 stderr = f"fake tresorit-cli: {error}\n"

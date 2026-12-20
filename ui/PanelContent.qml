@@ -152,8 +152,8 @@ Item {
   readonly property bool showTabs: ["restricted", "error", "syncing", "idle"].indexOf(displayPhase) >= 0
   readonly property bool showSetup: ["notInstalled", "unavailable", "stopped", "signedOut"].indexOf(displayPhase) >= 0
   // The account footer: whenever Tresorit is installed and an account is
-  // known, also while paused, so the user can still sign out or open the
-  // app. AccountSection hides what can't work in the phase.
+  // known, also while paused, so the user can still open the app.
+  // AccountSection disables or hides what can't work in the phase.
   readonly property bool showFooter: ["loading", "notInstalled", "signedOut"].indexOf(displayPhase) < 0
     && !!service && service.installed !== false && String(service.account || "") !== ""
 

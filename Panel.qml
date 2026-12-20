@@ -187,7 +187,6 @@ Panel {
         syncedCount: Number(t.syncedCount) || 0,
         tresorCount: Number(t.tresorCount) || 0
       },
-      drive: { mounted: !!tresorit.drive && tresorit.drive.mounted === true },
       tresors: tresors
     })
   }

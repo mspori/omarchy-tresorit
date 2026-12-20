@@ -37,7 +37,6 @@ QtObject {
   property var recentFiles: []
   // the recent scan stopped at a limit (contracts §5 truncated)
   property bool recentTruncated: false
-  property var drive: ({ mounted: false, path: "", pending: false })
   // true | false | null (unknown); false lets "Can't reach Tresorit" offer
   // "Start Tresorit" (T56)
   property var daemonProcess: null
@@ -190,18 +189,6 @@ QtObject {
     _log("cancelPending", arguments)
     pendingConfirmation = null
   }
-
-  function mountDrive() {
-    _log("mountDrive", arguments)
-    drive = Object.assign({}, drive, { pending: true })
-  }
-
-  function unmountDrive() {
-    _log("unmountDrive", arguments)
-    drive = Object.assign({}, drive, { pending: true })
-  }
-
-  function openDrive() { _log("openDrive", arguments) }
 
   // Starts the daemon first if needed, like the real one; the terminal login
   // itself is out of the fake's reach.

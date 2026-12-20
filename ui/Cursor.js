@@ -17,7 +17,7 @@
 //             actions: ["open", "change", "default", "forget"] },
 //           { id: "t2", kind: "tresor", parts: ["main", "actions", "switch"] } ] },
 //       { id: "footer", items: [
-//           { id: "footer", parts: ["drive", "openApp", "signOut"] } ] }
+//           { id: "footer", parts: ["openApp", "signOut", "unlink"] } ] }
 //     ]
 //   }
 //   - Section ids are normally header, setup, tabs, rows, files, footer

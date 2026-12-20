@@ -246,19 +246,6 @@ class FakeCli:
             rule["times"] = times
         self._add_rule("failures", key, rule)
 
-    def drive_needs_fuse(self, missing: bool = True) -> None:
-        """Make `drive --mount` fail like the real CLI without FUSE 2 (or stop that).
-
-        The fake then creates the mount folder (if missing), prints the
-        `UnexpectedError` block with the `AsyncAPILibraryNotFound` trace and
-        exits 2, leaving Drive unmounted. Stays on until switched off.
-        """
-        with self.edit() as data:
-            if missing:
-                data["driveNeedsFuse"] = True
-            else:
-                data.pop("driveNeedsFuse", None)
-
     def delay(
         self, key: RuleKey, seconds: float, after: bool = False, ignore_term: bool = False
     ) -> None:

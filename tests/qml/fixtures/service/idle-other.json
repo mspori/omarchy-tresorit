@@ -11,10 +11,6 @@
   "restrictionState": "",
   "appPath": "/home/u/.local/share/tresorit/tresorit",
   "syncRoot": "/home/u/Tresorit",
-  "drive": {
-    "mounted": false,
-    "path": ""
-  },
   "tresors": [
     {
       "id": "Archive",

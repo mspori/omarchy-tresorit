@@ -485,7 +485,7 @@ function extractKeys(source, file) {
 // String literals anywhere in the code that look like keys of our catalog
 // namespaces (contracts §13). The safety net for keys that reach a lookup in
 // a way extractKeys can't follow (tables in Model.js, variables, wrappers).
-var NAMESPACE_RE = /^(phase|hero|tabs|tresor|activity|setup|account|drive|confirm|notify|tooltip|action|error|time)\.[A-Za-z][A-Za-z0-9.]*$/;
+var NAMESPACE_RE = /^(phase|hero|tabs|tresor|activity|setup|account|confirm|notify|tooltip|action|error|time)\.[A-Za-z][A-Za-z0-9.]*$/;
 
 function keyLikeLiterals(source, file) {
   var code = blankComments(source);

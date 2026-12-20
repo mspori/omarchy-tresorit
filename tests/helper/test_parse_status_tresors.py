@@ -75,10 +75,6 @@ class StatusFixtureTests(unittest.TestCase):
         self.assertTrue(info.authenticated)
         self.assertEqual(info.restriction, "Restricted")
 
-    def test_drive_mounted(self) -> None:
-        info = parse_status(fixture("drive-mounted", "status")[0])
-        self.assertEqual(info.drive_mount_path, "/home/u/TresoritDrive")
-
 
 class StatusTextTests(unittest.TestCase):
     BASE = "Tresorit daemon:\trunning\nLogged in as:\tuser@example.com\n"
@@ -167,8 +163,8 @@ class TresorsFixtureTests(unittest.TestCase):
                 self.assertEqual(parse_tresors(text, warnings), [])
                 self.assertEqual(len(warnings), 3)
 
-    def test_drive_mounted_rows(self) -> None:
-        rows = parse_tresors(fixture("drive-mounted", "tresors")[0])
+    def test_synced_rows(self) -> None:
+        rows = parse_tresors(fixture("syncing", "tresors")[0])
         self.assertEqual(
             rows[0],
             TresorRow(

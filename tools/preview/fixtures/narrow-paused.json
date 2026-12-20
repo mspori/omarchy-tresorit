@@ -1,0 +1,29 @@
+{
+  "phase": "stopped",
+  "installed": true,
+  "running": false,
+  "authenticated": false,
+  "account": "user@example.com",
+  "restrictionState": "",
+  "syncRoot": "/home/u/Tresorit",
+  "tresors": [],
+  "totals": {
+    "filesLeft": 0,
+    "errors": 0,
+    "syncedCount": 0,
+    "tresorCount": 0
+  },
+  "progress": -1,
+  "activeFiles": [],
+  "recentFiles": [],
+  "busy": false,
+  "refreshing": false,
+  "lastError": null,
+  "notice": null,
+  "pendingConfirmation": null,
+  "_comment": "paused at 260 px: wrapped footer, Sign out and Unlink disabled",
+  "daemonProcess": false,
+  "ui": {
+    "width": 260
+  }
+}

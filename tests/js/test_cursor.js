@@ -15,7 +15,7 @@ function panel(rows, opts) {
     { id: "setup", items: opts.setup || [] },
     { id: "tabs", items: [{ id: "tabs", parts: ["tresors", "activity"] }] },
     { id: "rows", items: rows },
-    { id: "footer", items: [{ id: "footer", parts: ["account", "drive", "openApp", "signOut"] }] },
+    { id: "footer", items: [{ id: "footer", parts: ["account", "openApp", "signOut"] }] },
   ]
   return { rtl: !!opts.rtl, sections: sections }
 }
@@ -211,13 +211,13 @@ assert.deepEqual(pick(Cursor.move(Cursor.first(L), L, 0, 99)), ["footer", "foote
   }
   assert.deepEqual(pick(Cursor.normalize(at("footer", "footer", "signOut"), O)), ["setup", "signin", "main"])
   // Nothing above: fall to the nearest section below.
-  const B = { sections: [{ id: "footer", items: [{ id: "footer", parts: ["drive"] }] }] }
-  assert.deepEqual(pick(Cursor.normalize(at("header", "hero", "switch"), B)), ["footer", "footer", "drive"])
+  const B = { sections: [{ id: "footer", items: [{ id: "footer", parts: ["openApp"] }] }] }
+  assert.deepEqual(pick(Cursor.normalize(at("header", "hero", "switch"), B)), ["footer", "footer", "openApp"])
   // Falling back from below onto an expanded row lands on its strip's first action.
   const Y = {
     sections: [{ id: "rows", items: [tresor("a"), tresor("b", { actions: ACTIONS })] }],
   }
-  assert.deepEqual(pick(Cursor.normalize(at("footer", "footer", "drive"), Y)), ["rows", "b", "open"])
+  assert.deepEqual(pick(Cursor.normalize(at("footer", "footer", "openApp"), Y)), ["rows", "b", "open"])
 }
 
 // --- activate ---------------------------------------------------------------
@@ -232,7 +232,7 @@ assert.deepEqual(Cursor.activate(at("rows", "c", "main", 2), panel([tresor("c"),
 assert.deepEqual(Cursor.scrollTarget(at("rows", "b", "open", 1)), { section: "rows", index: 1, id: "b" })
 assert.deepEqual(Cursor.scrollTarget(at("files", "f2", "main", 1)), { section: "files", index: 1, id: "f2" })
 assert.equal(Cursor.scrollTarget(at("header", "hero", "main", 0)), null)
-assert.equal(Cursor.scrollTarget(at("footer", "footer", "drive", 0)), null)
+assert.equal(Cursor.scrollTarget(at("footer", "footer", "openApp", 0)), null)
 assert.equal(Cursor.scrollTarget(null), null)
 
 // --- purity: inputs are not mutated -----------------------------------------

@@ -212,7 +212,6 @@ def _base_snapshot(ctx: Context | None) -> dict[str, Any]:
         "restrictionState": "",
         "appPath": cli.find_app(ctx.cli_path) if ctx is not None else "",
         "syncRoot": sync_root,
-        "drive": {"mounted": False, "path": ""},
         "tresors": [],
         "totals": {"filesLeft": 0, "errors": 0, "syncedCount": 0, "tresorCount": 0},
         "activeFiles": [],
@@ -402,7 +401,6 @@ def build_status(ctx: Context) -> protocol.Envelope:
         account=info.account if info.running else "",
         accountKey=state.account_key(info.account) if info.running and info.account else "",
         restrictionState=info.restriction,
-        drive={"mounted": bool(info.drive_mount_path), "path": info.drive_mount_path},
     )
     if info.daemon_state == DAEMON_UNREACHABLE:
         # A real answer, not a failed read: the snapshot stays valid so the

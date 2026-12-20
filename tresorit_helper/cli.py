@@ -15,11 +15,12 @@ CLI errors arrive as a block on stdout (stderr is checked too):
 
 and are parsed into `CliResult.error`. Mapping codes to messages is
 `errors.py`'s job. An unexpected failure carries a JSON-like trace instead of
-`-` (`drive --mount` without FUSE 2, seen live in T50, exit 2):
+`-` (a missing library, seen live in T50, exit 2; recorded in
+`tests/fixtures/cli/unexpected-error/`):
 
     Error code:<TAB>UnexpectedError
     Description:<TAB>unexpected error
-    Trace:<TAB>["AsyncAPILibraryNotFound","drive_commands.cpp",60,{},[...],{}]
+    Trace:<TAB>["AsyncAPILibraryNotFound","….cpp",60,{},[...],{}]
 
 `CliError.trace` keeps it (continuation lines joined) for `errors.py` to
 pick the first name from; it is never shown as a message.

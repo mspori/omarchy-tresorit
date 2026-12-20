@@ -77,7 +77,6 @@ TestCase {
       Assert.equal(service.tresors.length, 2)
       Assert.equal(service.tresors[0].name, "Documents")
       Assert.deepEqual(service.totals, { filesLeft: 0, errors: 0, syncedCount: 1, tresorCount: 2 })
-      Assert.deepEqual(service.drive, { mounted: false, path: "", pending: false })
       Assert.equal(service.progress, -1)
       Assert.equal(service.lastError, null)
       done()
@@ -92,7 +91,6 @@ TestCase {
       var count = function () { changes++ }
       service.tresorsChanged.connect(count)
       service.totalsChanged.connect(count)
-      service.driveChanged.connect(count)
       service.activeFilesChanged.connect(count)
       service.refresh()
       waitFor(function () { return !service.refreshing }, done, function () {

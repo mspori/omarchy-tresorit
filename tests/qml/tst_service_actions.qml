@@ -106,8 +106,6 @@ TestCase {
       function () { return service.moveSync("Documents", "/home/u/Docs") },
       function () { return service.useDefaultLocation("Documents") },
       function () { return service.forgetFolder("Photos") },
-      function () { return service.mountDrive() },
-      function () { return service.unmountDrive() },
       function () { return service.signOut() },
       function () { return service.unlinkDevice() },
       // Ids that look like options stay after the "--".
@@ -127,8 +125,6 @@ TestCase {
             ["sync-move", "--account-key", key, "--path", "/home/u/Docs", "--", "Documents"],
             ["sync-move", "--account-key", key, "--default", "--", "Documents"],
             ["forget", "--account-key", key, "--", "Photos"],
-            ["drive-mount"],
-            ["drive-unmount"],
             ["logout"],
             ["unlink", "--account-key", key],
             ["sync-disable", "--", "--confirmed"],
@@ -261,7 +257,7 @@ TestCase {
       Assert.equal(service.enableSync("Photos", "/home/u/Pictures"), false, "same action and target waits")
       Assert.deepEqual(service.notice, wait)
       service.notice = null
-      Assert.equal(service.mountDrive(), false, "the queue holds one action")
+      Assert.equal(service.forgetFolder("Photos"), false, "the queue holds one action")
       Assert.deepEqual(service.notice, wait)
       Assert.equal(service.busy, true)
       waitFor(idle, done, function () {
@@ -396,7 +392,7 @@ TestCase {
     })
   }
 
-  // ---- optimistic tresor and drive state ---------------------------------
+  // ---- optimistic tresor state -------------------------------------------
 
   function test_enable_pending_until_synced(done) {
     var log = newLog()
@@ -482,21 +478,6 @@ TestCase {
           Assert.equal(row("Documents").pending, "moving", "other path not reached")
           done()
         })
-      })
-    })
-  }
-
-  function test_drive_pending(done) {
-    var log = newLog()
-    makeService({ helperCommand: fake(log, { status: "idle.json" }, { delays: { "drive-mount": 0.2 } }),
-                  settleFirstMs: 50 })
-    waitFor(loaded, done, function () {
-      service.mountDrive()
-      Assert.deepEqual(service.drive, { mounted: false, path: "", pending: true })
-      service.helperCommand = fake(log, { status: "drive-mounted.json" })
-      waitFor(function () { return idle() && service.drive.mounted }, done, function () {
-        Assert.deepEqual(service.drive, { mounted: true, path: "/home/u/TresoritDrive", pending: false })
-        done()
       })
     })
   }
@@ -720,9 +701,9 @@ TestCase {
                   actionTimeoutMs: 400 })
     waitFor(loaded, done, function () {
       service.stopDaemon()
-      Assert.equal(service.mountDrive(), true, "queued behind the hung stop")
+      Assert.equal(service.disableSync("Documents"), true, "queued behind the hung stop")
       waitFor(function () { return idle() && service.notice !== null }, done, function () {
-        Assert.equal(service.notice.messageKey, "action.driveMounted", "queued action ran")
+        Assert.equal(service.notice.messageKey, "action.syncStopped", "queued action ran")
         Assert.ok(service.lastError !== null, "error kept")
         Assert.equal(service.lastError.messageKey, "error.plugin.indeterminate")
         done()
@@ -790,16 +771,16 @@ TestCase {
         // A new request waits until the killed run is gone, then runs. It
         // clears the old error, as any new user request does.
         service.helperCommand = fake(log, { status: "idle.json" })
-        Assert.equal(service.mountDrive(), true)
+        Assert.equal(service.disableSync("Documents"), true)
         Assert.equal(service.lastError, null)
         waitFor(function () { return idle() && service.notice !== null }, done, function () {
-          Assert.equal(service.notice.messageKey, "action.driveMounted", "no late result of the killed run")
+          Assert.equal(service.notice.messageKey, "action.syncStopped", "no late result of the killed run")
           readLog(log, done, function (runs) {
             var cmds = commands(runs)
             Assert.equal(cmds[0], "status")
             Assert.equal(cmds[1], "stop")
             Assert.ok(cmds.slice(2).indexOf("status") !== -1, "refreshed after the kill")
-            Assert.equal(cmds[cmds.length - 1], "drive-mount")
+            Assert.equal(cmds[cmds.length - 1], "sync-disable")
             done()
           })
         })

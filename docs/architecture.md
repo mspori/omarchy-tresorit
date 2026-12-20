@@ -57,7 +57,7 @@ tresorit_helper/          Python package, stdlib only
   synced.py               sync history: files seen finishing a transfer (RECENT's top)
   snapshot.py             status + activity snapshots
   actions_sync.py         enable/disable/move/forget
-  actions_daemon.py       start/stop, drive mount/unmount
+  actions_daemon.py       start/stop
   actions_account.py      logout, unlink, interactive login
 ui/
   PlainText.qml           Text with textFormat: Text.PlainText
@@ -72,7 +72,7 @@ ui/
   TresorActions.qml
   FolderPicker.qml        Zenity folder chooser; the only UI file that runs a process
   ActivityList.qml, ActivityRow.qml
-  AccountSection.qml, DriveRow.qml
+  AccountSection.qml
   BarButton.qml
 i18n/en.json              English catalog, the only shipped language
 docs/architecture.md      this document
@@ -127,8 +127,6 @@ modules.
 | `sync-disable` | `<id>` | Stop syncing; local files stay |
 | `sync-move` | `<id> --account-key K (--path P \| --default) [--confirmed]` | Move sync to another folder (stop, then start; rollback on failure) |
 | `forget` | `<id> --account-key K [--confirmed]` | Forget remembered folder of a stopped tresor |
-| `drive-mount` | `[--path P]` | Mount Tresorit Drive (default `~/TresoritDrive`) |
-| `drive-unmount` | | |
 | `logout` | `[--confirmed]` | Sign out (`tresorit-cli logout`) |
 | `unlink` | `--account-key K [--confirmed]` | `tresorit-cli logout --unlink`; synced files stay |
 | `login` | `[--method email\|sso]` | Interactive, run inside a terminal |
@@ -178,15 +176,15 @@ Every command except `status`, `activity`, `recent` and `login` prints:
   are for logs and tests.
 - Which actions need confirmation: `sync-enable` only when the target folder is
   non-empty and isn't already this tresor's remembered folder; `sync-move`
-  always; `forget`, `logout`, `unlink` always. `sync-disable`, `start`, `stop`,
-  drive commands never.
+  always; `forget`, `logout`, `unlink` always. `sync-disable`, `start`, `stop`
+  never.
 
 *Why confirmations live in the helper:* the helper is the layer that can see
 the folder contents and the remembered paths, so it decides when an action is
 risky (merging into a non-empty folder, moving data, signing out, unlinking the
 device). The UI can't skip the check by accident: without `--confirmed` the
 helper stops and returns `needs-confirmation`. Actions that are easy to undo
-and lose nothing (pausing, stopping a sync, drive) never ask, to keep the
+and lose nothing (pausing, stopping a sync) never ask, to keep the
 common path to one click.
 
 ## 4. Status snapshot (schema 3)
@@ -205,7 +203,6 @@ common path to one click.
   "restrictionState": "",
   "appPath": "/home/u/.local/share/tresorit/tresorit",
   "syncRoot": "/home/u/Tresorit",
-  "drive": {"mounted": false, "path": ""},
   "tresors": [
     {
       "id": "Documents",
@@ -336,7 +333,7 @@ Trace:	-
 Known CLI codes, from the binary: CLIAdminModeNotAllowed, CLIAlreadyLoggedIn,
 CLIAlreadySynced, CLIAmbiguousTresorId, CLIBadPasswordOrEmail,
 CLICantSyncTresor, CLIDaemonNotRunning, CLIFileAlreadyExists,
-CLIForbiddenByPolicy, CLIInvalidDriveMountPath, CLIInvalidSyncPath,
+CLIForbiddenByPolicy, CLIInvalidSyncPath,
 CLIInvalidTresorId, CLIInvalidTwoFactor, CLIModalNotification,
 CLINotInAdminMode, CLINotLoggedIn (confirmed),
 CLIRegistrationRequired, CLISsoEmailChanged, CLISsoUnavailable,
@@ -460,7 +457,6 @@ totals: var                 // {filesLeft, errors, syncedCount, tresorCount}
 progress: real              // 0..1 while syncing, -1 unknown
 activeFiles: var
 recentFiles: var
-drive: var                  // {mounted, path, pending: bool}
 busy: bool
 refreshing: bool
 lastError: var              // null | {messageKey, message, detail}
@@ -476,7 +472,6 @@ moveSync(tresorId, path)
 useDefaultLocation(tresorId)
 forgetFolder(tresorId)
 confirmPending(), cancelPending()
-mountDrive(), unmountDrive(), openDrive()
 signIn(method)              // "email" | "sso"; starts the daemon first if needed
 signOut(), unlinkDevice()
 openTresor(tresorId)        // xdg-open the folder
@@ -520,7 +515,8 @@ The logo is pixel art in a single theme colour; `idle` has no overlay.
 │ AVAILABLE                            │
 │ ▢ Archive                       (off)│ meta: "Not on this device"
 ├──────────────────────────────────────┤
-│ user@example.com   Drive (off)  Open app  Sign out │
+│ Account: user@example.com            │ footer: account, then three equal
+│ [Open Tresorit] [Sign out] [Unlink…] │ buttons (wrap when narrow)
 └──────────────────────────────────────┘
 ```
 
@@ -541,7 +537,7 @@ fails the check when a `Text` doesn't.
 ## 13. i18n keys
 
 Flat keys, namespaces: `phase.*`, `hero.*`, `tabs.*`, `tresor.*`, `activity.*`,
-`setup.*`, `account.*`, `drive.*`, `confirm.*`, `notify.*`, `tooltip.*`,
+`setup.*`, `account.*`, `confirm.*`, `notify.*`, `tooltip.*`,
 `action.*`, `error.cli.*`, `error.plugin.*`, `time.*`. Plurals are objects with
 `one`/`other`. Use `%1` placeholders filled with `.arg()`. Never concatenate
 translated fragments. Numbers go through `Commons.I18n.formatNumber`, dates

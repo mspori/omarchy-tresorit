@@ -9,8 +9,8 @@ import "ui/NotificationRules.js" as NotificationRules
 // `status` command and applies its schema 3 snapshot (contracts §4, §10).
 //
 // User actions (contracts §2, §3) run through the helper one at a time, with
-// optimistic overrides of `phase`, the tresor rows' `pending` and
-// `drive.pending` until a snapshot shows the result.
+// optimistic overrides of `phase` and the tresor rows' `pending` until a
+// snapshot shows the result.
 //
 // Every state property below is read-only for the UI by convention: only
 // this file writes them. Confirmations are added by T32. Activity-tab
@@ -114,7 +114,6 @@ Item {
   // True when the last `recent` scan stopped at its limit, so the list may
   // miss newer files (contracts §5). Not in §10 yet; added by T33.
   property bool recentTruncated: false
-  property var drive: ({ mounted: false, path: "", pending: false })
   // Whether this user's tresorit-daemon process runs: true, false, or null
   // when unknown (no snapshot yet, or the helper couldn't tell). Taken even
   // from a snapshot that is otherwise kept back, so "can't reach Tresorit"
@@ -184,16 +183,13 @@ Item {
   // Snapshot values before optimistic overrides.
   property string _snapshotPhase: ""
   property var _snapshotTresors: []
-  property var _snapshotDrive: ({ mounted: false, path: "" })
 
   // Optimistic state. Each entry remembers the action that set it (`owner`)
   // and is `armed` once that action finished, so the end of the settle
   // window only drops entries whose action is done.
   //   _daemonOpt: null | {running, owner, armed}
-  //   _driveOpt:  null | {mounted, owner, armed}
   //   _tresorOpt: {tresorId: {pending, path, useDefault, owner, armed}}
   property var _daemonOpt: null
-  property var _driveOpt: null
   property var _tresorOpt: ({})
 
   // The running action and at most one waiting action:
@@ -459,7 +455,6 @@ Item {
     restrictionState = str(snapshot.restrictionState)
     appPath = str(snapshot.appPath)
     syncRoot = str(snapshot.syncRoot)
-    _applyDrive(snapshot.drive)
     _applyTotals(snapshot.totals)
     _applyTresors(snapshot.tresors)
     tresorsLoading = snapshot.tresorsLoading === true
@@ -620,20 +615,6 @@ Item {
       totals = next
   }
 
-  function _applyDrive(value) {
-    var d = value && typeof value === "object" ? value : {}
-    _snapshotDrive = { mounted: d.mounted === true, path: str(d.path) }
-    _publishDrive()
-  }
-
-  function _publishDrive() {
-    const mounted = _snapshotDrive.mounted
-    const path = _snapshotDrive.path
-    const pending = _driveOpt !== null
-    if (mounted !== drive.mounted || path !== drive.path || pending !== drive.pending)
-      drive = { mounted: mounted, path: path, pending: pending }
-  }
-
   // Progress of the current syncing run (Model.progressValue): the largest
   // filesLeft seen in the run is the total, so progress = 1 − left / max;
   // -1 when not syncing or unknown, which also ends the run.
@@ -703,7 +684,6 @@ Item {
   function _targetReached(action) {
     const opt = action.opt || {}
     if (opt.daemon !== undefined) return running === opt.daemon
-    if (opt.drive !== undefined) return _snapshotDrive.mounted === opt.drive
     if (opt.tresor) {
       const row = _findSnapshotTresor(opt.tresor.id)
       return !!row && _tresorReached({ pending: opt.tresor.pending, path: str(opt.tresor.path),
@@ -718,10 +698,6 @@ Item {
   // its action's target was reached.
   function _reconcileOptimistic() {
     if (_daemonOpt && running === _daemonOpt.running) _daemonOpt = null
-    if (_driveOpt && _snapshotDrive.mounted === _driveOpt.mounted) {
-      _driveOpt = null
-      _publishDrive()
-    }
     const next = {}
     let tresorsChanged = false
     for (const id in _tresorOpt) {
@@ -748,10 +724,6 @@ Item {
     const opt = action.opt || {}
     if (opt.daemon !== undefined)
       _daemonOpt = { running: opt.daemon, owner: action.id, armed: false }
-    if (opt.drive !== undefined) {
-      _driveOpt = { mounted: opt.drive, owner: action.id, armed: false }
-      _publishDrive()
-    }
     if (opt.tresor) {
       const next = {}
       for (const id in _tresorOpt) next[id] = _tresorOpt[id]
@@ -778,10 +750,6 @@ Item {
     }
     const dropping = which !== "arm"
     if (_daemonOpt && hit(_daemonOpt)) _daemonOpt = dropping ? null : arm(_daemonOpt)
-    if (_driveOpt && hit(_driveOpt)) {
-      _driveOpt = dropping ? null : arm(_driveOpt)
-      _publishDrive()
-    }
     const next = {}
     let changed = false
     for (const id in _tresorOpt) {
@@ -814,8 +782,6 @@ Item {
     "sync-disable": { messageKey: "action.syncStopped", message: "Syncing stopped. Your files stay on this device" },
     "sync-move": { messageKey: "action.syncMoved", message: "Sync folder changed" },
     "forget": { messageKey: "action.folderForgotten", message: "Folder forgotten" },
-    "drive-mount": { messageKey: "action.driveMounted", message: "Tresorit Drive mounted" },
-    "drive-unmount": { messageKey: "action.driveUnmounted", message: "Tresorit Drive unmounted" },
     "logout": { messageKey: "action.signedOut", message: "Signed out" },
     "unlink": { messageKey: "action.deviceUnlinked", message: "Device unlinked. Your files stay on this device" }
   })
@@ -1173,14 +1139,6 @@ Item {
                       opt: { tresor: { id: id, pending: "forgetting" } } })
   }
 
-  function mountDrive() {
-    return _request({ command: "drive-mount", opt: { drive: true } })
-  }
-
-  function unmountDrive() {
-    return _request({ command: "drive-unmount", opt: { drive: false } })
-  }
-
   function signOut() {
     const queued = _request({ command: "logout" })
     if (queued) _userSignOutAt = Date.now()
@@ -1282,11 +1240,6 @@ Item {
   function openFile(row) { return _openPath(_filePath(row)) }
   // folio selects the file in its folder, as in the Dropbox panel.
   function showFileInFiles(row) { return _showInFiles(_filePath(row)) }
-
-  function openDrive() {
-    var d = drive || {}
-    return d.mounted === true ? _openPath(d.path) : false
-  }
 
   function openApp() {
     if (!_isAbsolutePath(appPath)) return false

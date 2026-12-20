@@ -5,7 +5,7 @@
   "version": "1.0.0",
   "author": "Michael Spori",
   "license": "MIT",
-  "description": "Tresorit in the Omarchy bar: sync status at a glance, one-click selective tresor sync, recent activity, Tresorit Drive and account controls.",
+  "description": "Tresorit in the Omarchy bar: sync status at a glance, one-click selective tresor sync, recent activity and account controls.",
   "kinds": [
     "bar-widget"
   ],
@@ -14,7 +14,7 @@
   },
   "barWidget": {
     "displayName": "Tresorit",
-    "description": "See Tresorit's sync status, sync tresors with one click, and check recent activity, Drive and your account.",
+    "description": "See Tresorit's sync status, sync tresors with one click, and check recent activity and your account.",
     "category": "Files",
     "allowMultiple": false,
     "defaultSection": "right",

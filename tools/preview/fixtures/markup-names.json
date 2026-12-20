@@ -149,11 +149,6 @@
       "sizeBytes": 100
     }
   ],
-  "drive": {
-    "mounted": false,
-    "path": "",
-    "pending": false
-  },
   "busy": false,
   "refreshing": false,
   "lastError": {

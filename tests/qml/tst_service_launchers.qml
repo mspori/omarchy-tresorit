@@ -134,25 +134,6 @@ TestCase {
     })
   }
 
-  function test_drive(done) {
-    makeService("idle.json")
-    waitFor(loaded, done, function () {
-      expectNoLaunch(service.openDrive(), "unmounted drive")
-      service.drive = { mounted: true, path: "", pending: false }
-      expectNoLaunch(service.openDrive(), "mounted drive without path")
-      service.drive = { mounted: true, path: "TresoritDrive", pending: false }
-      expectNoLaunch(service.openDrive(), "relative drive path")
-      service.drive = { mounted: true, path: "/", pending: false }
-      expectNoLaunch(service.openDrive(), "root as drive path")
-      service.drive = { mounted: false, path: "/home/u/TresoritDrive", pending: false }
-      expectNoLaunch(service.openDrive(), "path but not mounted")
-      service.drive = { mounted: true, path: "/home/u/TresoritDrive", pending: false }
-      Assert.equal(service.openDrive(), true)
-      Assert.deepEqual(launches, [["uwsm-app", "--", "xdg-open", "/home/u/TresoritDrive"]])
-      done()
-    })
-  }
-
   function test_open_app(done) {
     makeService("idle.json")
     waitFor(loaded, done, function () {

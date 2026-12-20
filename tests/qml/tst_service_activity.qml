@@ -22,7 +22,7 @@ TestCase {
   }
 
   // A helper command that answers status, activity and recent with the given
-  // fixtures, and `drive-mount` with a done envelope: tests run that action
+  // fixtures, and `sync-disable` with a done envelope: tests run that action
   // to make `busy` true (it is a binding on the action queue).
   // delays: optional {command: seconds}.
   function fake(log, statusFile, activityFile, recentFile, delays) {
@@ -30,7 +30,7 @@ TestCase {
                "--fixture", fixture(statusFile),
                "--map", "activity=" + fixture(activityFile || "activity-6.json"),
                "--map", "recent=" + fixture(recentFile || "recent.json"),
-               "--map", "drive-mount=" + fixture("envelope-done.json")]
+               "--map", "sync-disable=" + fixture("envelope-done.json")]
     for (var command in (delays || {})) cmd.push("--delay-for", command + "=" + String(delays[command]))
     return cmd
   }
@@ -149,9 +149,9 @@ TestCase {
 
   function test_no_activity_or_recent_while_busy(done) {
     var log = newLog()
-    makeService({ helperCommand: fake(log, "idle.json", null, null, { "drive-mount": 0.8 }) })
+    makeService({ helperCommand: fake(log, "idle.json", null, null, { "sync-disable": 0.8 }) })
     waitFor(loaded, done, function () {
-      Assert.equal(service.mountDrive(), true)
+      Assert.equal(service.disableSync("Documents"), true)
       Assert.equal(service.busy, true)
       service.panelOpen = true
       service.activityVisible = true
@@ -372,7 +372,7 @@ TestCase {
         var rows = service.recentFiles
         service.helperCommand = fake(log, "idle.json", "activity-6.json", "recent-truncated.json")
         // An action runs and settles: recent is fetched again despite the throttle.
-        Assert.equal(service.mountDrive(), true)
+        Assert.equal(service.disableSync("Documents"), true)
         waitFor(function () { return service.recentTruncated }, done, function () {
           Assert.ok(service.recentFiles === rows, "same rows keep the list")
           readLog(log, done, function (runs) {
@@ -401,7 +401,7 @@ TestCase {
                                      { status: 0.3 })
         service.refresh()
         Assert.ok(service.refreshing, "a status run is going")
-        Assert.equal(service.mountDrive(), true)
+        Assert.equal(service.disableSync("Documents"), true)
         Assert.equal(service.busy, true, "queued behind the status run")
         var dips = 0
         var watch = function () { if (!service.busy) dips++ }
@@ -666,7 +666,7 @@ TestCase {
       service.activityVisible = true
       delay(150, done, function () {
         // An action settles while recent is running: a rerun is queued...
-        Assert.equal(service.mountDrive(), true)
+        Assert.equal(service.disableSync("Documents"), true)
         waitFor(function () { return !service.busy }, done, function () {
           Assert.equal(service._recentPending, true)
           // ...and dropped when the tab is hidden.

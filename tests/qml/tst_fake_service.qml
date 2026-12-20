@@ -80,10 +80,8 @@ TestCase {
     Assert.equal(loading.phase, "")
   }
 
-  function test_drive_and_errors() {
+  function test_clear_error() {
     var s = make({ lastError: { messageKey: "error.plugin.timeout", message: "x", detail: "" } })
-    s.mountDrive()
-    Assert.equal(s.drive.pending, true)
     s.clearError()
     Assert.equal(s.lastError, null)
   }

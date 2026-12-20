@@ -60,10 +60,10 @@ missing). So at install time v2 imports that re-created file and retires it.
 | # | Do | Should happen | Result |
 |---|---|---|---|
 | 2.1 | Look at the bar while nothing syncs. Hover the icon. | The plain pixel logo. Tooltip "Tresorit: up to date". | |
-| 2.2 | Open the panel. | The header says "Tresorit" with "Up to date" below it, and the switch is on. | |
+| 2.2 | Open the panel. | The header says "Tresorit" with "Up to date" below it, and the switch is on. At the bottom: "Account: `<your email>`" and three buttons: "Open Tresorit", "Sign out", "Unlink device…". In a panel at least about 345 px wide they are equal and in one row; a narrower panel wraps them (first "Open Tresorit" full width with the other two as halves below, then one per line), and no label is cut off. | |
 | 2.3 | Turn the header switch off. This pauses syncing for **all** tresors, not just one. | "Pausing sync…", then "Paused". The bar icon shows two bars and is dimmed. Tooltip "Tresorit: paused". | |
-| 2.4 | With sync paused, look at the panel body. | "Tresorit is paused" card ("Your files won't sync until you resume.") with a "Resume syncing" button. The footer with your account is still there. | |
-| 2.5 | Turn the switch back on (or press "Resume syncing"). | "Starting sync…", then "Up to date". The icon goes back to plain. | |
+| 2.4 | With sync paused, look at the panel body and press ↓ once. | "Tresorit is paused" card ("Your files won't sync. Turn on the switch above to resume.") with no button. The keyboard focus appears on the header switch. The footer is the same as in 2.2: "Open Tresorit" works, "Sign out" and "Unlink device…" are dimmed, the keyboard skips them, and hovering them says "Resume syncing to sign out" / "Resume syncing to unlink this device". | |
+| 2.5 | Turn the switch back on. | "Starting sync…", then "Up to date". The icon goes back to plain. "Sign out" and "Unlink device…" work again. | |
 | 2.6 | Keep the panel open while you do 2.3–2.5 a second time, quickly. | The switch doesn't flicker or jump back. A second click while it's busy is ignored or shows "Wait for the current change to finish". | |
 
 ## 3. One-click sync of a test tresor
@@ -94,7 +94,7 @@ Create the test tresor in the Tresorit app first and put 3–5 small files in it
 ## 5. Merge confirmation
 
 This needs a tresor whose default folder already holds a file. Use a second test
-tresor (`<name2>`), or skip and do 9.4 instead.
+tresor (`<name2>`), or skip and do 8.4 instead.
 
 | # | Do | Should happen | Result |
 |---|---|---|---|
@@ -112,49 +112,40 @@ tresor (`<name2>`), or skip and do 9.4 instead.
 | 6.4 | ⋯ → "Use default location". | The move dialog again, naming `~/Tresorit/<name>`. Press "Move". The row shows `~/Tresorit/<name>` again. | |
 | 6.5 | Open "Change location…" and close Zenity without picking. | Nothing changes and no error appears. | |
 
-## 7. Tresorit Drive
+## 7. Keyboard, Tab, Esc, IPC
 
 | # | Do | Should happen | Result |
 |---|---|---|---|
-| 7.1 | Footer → "Mount Tresorit Drive". | "Mounting…", then "Mounted". | |
-| 7.2 | Footer → "Open" next to Drive. | `~/TresoritDrive` opens and lists your tresors. | |
-| 7.3 | Footer → "Unmount Tresorit Drive". | "Unmounting…", then off. `~/TresoritDrive` is empty or gone. | |
-| 7.4 | Pause sync (header switch) and look at Drive. | "Resume syncing to use Drive". Resume afterwards. | |
+| 7.1 | Open the panel and use only the keyboard: ↓/↑ (or j/k), ←/→. | A visible focus moves through the header switch, tabs, every row, the row actions and the footer. Nothing is skipped and nothing is a dead end. | |
+| 7.2 | On the test tresor's row press **M** (or **.**). Press it again. | Its actions expand, then collapse. | |
+| 7.3 | Press **Enter** on a synced row. Then press it on an available row. | The synced row opens its folder. The available row only expands its actions and never opens a folder. | |
+| 7.4 | Press **Space** on the test tresor's row, then Space again. | Sync stops ("Syncing stopped. Your files stay on this device"), then starts again with no dialog. | |
+| 7.5 | Press **R**. | The panel refreshes without flicker. | |
+| 7.6 | Move the focus to the Activity tab and press Enter. Then go back to Tresors. | The tabs switch. The focus stays somewhere sensible. | |
+| 7.7 | Press **Tab**. | The shell switches to the next panel, as in other Omarchy panels. | |
+| 7.8 | Expand a row's actions and press **Esc**, then Esc again. | The first Esc collapses the actions. The second closes the panel. | |
+| 7.9 | Open a confirmation dialog (e.g. Change location → pick a folder) and press Esc. | Only the dialog closes. Nothing changes. | |
+| 7.10 | `omarchy-shell mspori.tresorit status` | One line matching the header, e.g. "Up to date". | |
+| 7.11 | `omarchy-shell mspori.tresorit statusJson` | JSON with `phase`, `status`, `totals` and `tresors`. No email address, no owners. | |
+| 7.12 | `omarchy-shell mspori.tresorit toggle`, twice. | The panel opens, then closes. | |
 
-## 8. Keyboard, Tab, Esc, IPC
-
-| # | Do | Should happen | Result |
-|---|---|---|---|
-| 8.1 | Open the panel and use only the keyboard: ↓/↑ (or j/k), ←/→. | A visible focus moves through the header switch, tabs, every row, the row actions and the footer. Nothing is skipped and nothing is a dead end. | |
-| 8.2 | On the test tresor's row press **M** (or **.**). Press it again. | Its actions expand, then collapse. | |
-| 8.3 | Press **Enter** on a synced row. Then press it on an available row. | The synced row opens its folder. The available row only expands its actions and never opens a folder. | |
-| 8.4 | Press **Space** on the test tresor's row, then Space again. | Sync stops ("Syncing stopped. Your files stay on this device"), then starts again with no dialog. | |
-| 8.5 | Press **R**. | The panel refreshes without flicker. | |
-| 8.6 | Move the focus to the Activity tab and press Enter. Then go back to Tresors. | The tabs switch. The focus stays somewhere sensible. | |
-| 8.7 | Press **Tab**. | The shell switches to the next panel, as in other Omarchy panels. | |
-| 8.8 | Expand a row's actions and press **Esc**, then Esc again. | The first Esc collapses the actions. The second closes the panel. | |
-| 8.9 | Open a confirmation dialog (e.g. Change location → pick a folder) and press Esc. | Only the dialog closes. Nothing changes. | |
-| 8.10 | `omarchy-shell mspori.tresorit status` | One line matching the header, e.g. "Up to date". | |
-| 8.11 | `omarchy-shell mspori.tresorit statusJson` | JSON with `phase`, `status`, `totals`, `drive` and `tresors`. No email address, no owners. | |
-| 8.12 | `omarchy-shell mspori.tresorit toggle`, twice. | The panel opens, then closes. | |
-
-## 9. Optional risky steps
+## 8. Optional risky steps
 
 Do these only if you want to. Forget, sign out and unlink show a confirmation
-first; stopping sync (9.1) doesn't. None of them deletes files.
+first; stopping sync (8.1) doesn't. None of them deletes files.
 
 | # | Do | Should happen | Result |
 |---|---|---|---|
-| 9.1 | Test tresor: turn its switch off ("Stop syncing"). | No dialog. It moves to AVAILABLE with "Not syncing · ~/Tresorit/`<name>`". The files stay on disk. | |
-| 9.2 | ⋯ → "Forget folder". | Dialog "Forget this tresor's folder?" saying no files are deleted. "Cancel" changes nothing. | |
-| 9.3 | Do it again and press "Forget". | The row says "Not on this device". `~/Tresorit/<name>` and its files are still on disk. | |
-| 9.4 | (Merge test if 5 was skipped.) Turn the test tresor on again. | Dialog "Sync into a folder that isn't empty?" because `~/Tresorit/<name>` still has files. "Sync here" syncs into it. | |
-| 9.5 | Notification: only if you know a safe way to make one file fail to sync. | A desktop notification "Tresorit can't sync 1 file". Clicking it opens the panel. The bar icon shows `!`. Otherwise mark **not tested**. | |
-| 9.6 | Sign out: footer → "Sign out" → confirm. | "Signing out…", then the "Sign in to start syncing" card. The icon shows a lock. Tooltip "Tresorit: signed out". Files stay on disk. | |
-| 9.7 | Sign back in: "Sign in with email" (or SSO). | A terminal titled "Tresorit Login" opens. After signing in, the panel shows your tresors again and the synced ones are still synced. | |
-| 9.8 | Unlink device: **only if you really want to**. Footer → "Unlink device…" → confirm. | The device is removed from the account. Files stay on disk. You have to sign in and pick tresors again afterwards. | |
+| 8.1 | Test tresor: turn its switch off ("Stop syncing"). | No dialog. It moves to AVAILABLE with "Not syncing · ~/Tresorit/`<name>`". The files stay on disk. | |
+| 8.2 | ⋯ → "Forget folder". | Dialog "Forget this tresor's folder?" saying no files are deleted. "Cancel" changes nothing. | |
+| 8.3 | Do it again and press "Forget". | The row says "Not on this device". `~/Tresorit/<name>` and its files are still on disk. | |
+| 8.4 | (Merge test if 5 was skipped.) Turn the test tresor on again. | Dialog "Sync into a folder that isn't empty?" because `~/Tresorit/<name>` still has files. "Sync here" syncs into it. | |
+| 8.5 | Notification: only if you know a safe way to make one file fail to sync. | A desktop notification "Tresorit can't sync 1 file". Clicking it opens the panel. The bar icon shows `!`. Otherwise mark **not tested**. | |
+| 8.6 | Sign out: footer → "Sign out" → confirm. | "Signing out…", then the "Sign in to start syncing" card. The icon shows a lock. Tooltip "Tresorit: signed out". Files stay on disk. | |
+| 8.7 | Sign back in: "Sign in with email" (or SSO). | A terminal titled "Tresorit Login" opens. After signing in, the panel shows your tresors again and the synced ones are still synced. | |
+| 8.8 | Unlink device: **only if you really want to**. Footer → "Unlink device…" → confirm. | The device is removed from the account. Files stay on disk. You have to sign in and pick tresors again afterwards. | |
 
-## 10. Live-run only: real CLI checks
+## 9. Live-run only: real CLI checks
 
 An agent runs these with you, and you approve each command first. Only
 `tools/capture-fixtures.sh` runs read-only commands. Everything else changes the
@@ -162,18 +153,18 @@ test tresor only.
 
 | # | Do | Should happen | Result |
 |---|---|---|---|
-| 10.1 | During 3.3 or 3.7, while files transfer: `tools/capture-fixtures.sh` into a new folder. | Redacted `transfers --files` output with the progress column filled. Compare it with `tests/fixtures/cli/` and adjust `tresorit_helper/transfers.py` if it differs. | |
-| 10.2 | During 2.3 (paused): `tools/capture-fixtures.sh` into a new folder. | Redacted output of every read-only command while the daemon is stopped. Compare it with the parsers. | |
-| 10.3 | During 9.6 (signed out, only if done): `tools/capture-fixtures.sh` into a new folder. | Redacted signed-out output. Compare it with the parsers. | |
-| 10.4 | Test tresor stopped: `tresorit-cli sync --start <name> --path <folder>` | Check that it's accepted even though `sync --help` doesn't list `--path`. Note what it prints (the fake CLI prints nothing). | |
-| 10.5 | Test tresor stopped: `tresorit-cli sync --start <name>` with no `--path` | Note what happens: an error, or a folder Tresorit picks itself. | |
-| 10.6 | Repeat a stop/start with `-p` and without. | Note whether plain output matches `-p` output for these commands. | |
-| 10.7 | For each difference found in 10.4–10.6, write a follow-up task for the fake CLI (`tests/fake_cli/`) and the helper. | | |
+| 9.1 | During 3.3 or 3.7, while files transfer: `tools/capture-fixtures.sh` into a new folder. | Redacted `transfers --files` output with the progress column filled. Compare it with `tests/fixtures/cli/` and adjust `tresorit_helper/transfers.py` if it differs. | |
+| 9.2 | During 2.3 (paused): `tools/capture-fixtures.sh` into a new folder. | Redacted output of every read-only command while the daemon is stopped. Compare it with the parsers. | |
+| 9.3 | During 8.6 (signed out, only if done): `tools/capture-fixtures.sh` into a new folder. | Redacted signed-out output. Compare it with the parsers. | |
+| 9.4 | Test tresor stopped: `tresorit-cli sync --start <name> --path <folder>` | Check that it's accepted even though `sync --help` doesn't list `--path`. Note what it prints (the fake CLI prints nothing). | |
+| 9.5 | Test tresor stopped: `tresorit-cli sync --start <name>` with no `--path` | Note what happens: an error, or a folder Tresorit picks itself. | |
+| 9.6 | Repeat a stop/start with `-p` and without. | Note whether plain output matches `-p` output for these commands. | |
+| 9.7 | For each difference found in 9.4–9.6, write a follow-up task for the fake CLI (`tests/fake_cli/`) and the helper. | | |
 
 ## Finish
 
 | # | Do | Should happen | Result |
 |---|---|---|---|
-| F1 | **The one step that deletes files. Optional.** For each test tresor (`<name>`, and `<name2>` if you used one): first turn its switch off, then press **R** and check that its row is under AVAILABLE. If you also forgot its folder (9.3), the row says "Not on this device". Only then delete `~/Tresorit/<name>` (and `~/Tresorit/<name2>`) by hand. | While a tresor is syncing, deleting its local folder deletes those files in the tresor too. With syncing stopped first, the files stay in Tresorit. | |
+| F1 | **The one step that deletes files. Optional.** For each test tresor (`<name>`, and `<name2>` if you used one): first turn its switch off, then press **R** and check that its row is under AVAILABLE. If you also forgot its folder (8.3), the row says "Not on this device". Only then delete `~/Tresorit/<name>` (and `~/Tresorit/<name2>`) by hand. | While a tresor is syncing, deleting its local folder deletes those files in the tresor too. With syncing stopped first, the files stay in Tresorit. | |
 | F2 | Remove `~/qa-custom-folder` (from 6.1) once no tresor syncs to it. Delete the test tresor(s) in the Tresorit app if you like. | | |
 | F3 | Keep v2 for daily use, or go back with the "Go back" command you copied in B6, then run `omarchy restart shell`. After that, do B4 to get v1's remembered folders back. | The command ends with "Next: Run `omarchy restart shell` to load it". After the restart v1's icon and panel are back. Until then the bar still runs v2, whose panel may show errors because its files are gone. | |

@@ -94,26 +94,90 @@
       "canMove": false,
       "canForget": false,
       "pending": ""
+    },
+    {
+      "id": "Finance",
+      "name": "Finance",
+      "rawName": "Finance",
+      "owner": "owner1@example.com",
+      "synced": false,
+      "syncPath": "",
+      "linkedPath": "",
+      "linkedPathUsable": false,
+      "defaultPath": "/home/u/Tresorit/Finance",
+      "usesDefaultPath": false,
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      },
+      "canEnable": true,
+      "canDisable": false,
+      "canMove": false,
+      "canForget": false,
+      "pending": ""
+    },
+    {
+      "id": "Shared Team",
+      "name": "Shared Team",
+      "rawName": "Shared Team",
+      "owner": "owner2@example.com",
+      "synced": false,
+      "syncPath": "",
+      "linkedPath": "",
+      "linkedPathUsable": false,
+      "defaultPath": "/home/u/Tresorit/Shared Team",
+      "usesDefaultPath": false,
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      },
+      "canEnable": true,
+      "canDisable": false,
+      "canMove": false,
+      "canForget": false,
+      "pending": ""
+    },
+    {
+      "id": "Old Backups",
+      "name": "Old Backups",
+      "rawName": "Old Backups",
+      "owner": "user@example.com",
+      "synced": false,
+      "syncPath": "",
+      "linkedPath": "/home/u/Backups/Old",
+      "linkedPathUsable": true,
+      "defaultPath": "/home/u/Tresorit/Old Backups",
+      "usesDefaultPath": false,
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      },
+      "canEnable": true,
+      "canDisable": false,
+      "canMove": false,
+      "canForget": true,
+      "pending": ""
     }
   ],
   "totals": {
     "filesLeft": 0,
     "errors": 0,
     "syncedCount": 3,
-    "tresorCount": 4
+    "tresorCount": 7
   },
   "progress": -1,
   "activeFiles": [],
   "recentFiles": [],
-  "drive": {
-    "mounted": true,
-    "path": "/home/u/TresoritDrive",
-    "pending": false
-  },
   "busy": false,
   "refreshing": false,
   "lastError": null,
   "notice": null,
   "pendingConfirmation": null,
-  "_comment": "Tresorit Drive mounted"
+  "_comment": "idle at the narrowest panel (260 px): the footer buttons wrap, no label clipped",
+  "ui": {
+    "width": 260
+  }
 }

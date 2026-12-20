@@ -136,11 +136,6 @@
     }
   ],
   "recentFiles": [],
-  "drive": {
-    "mounted": false,
-    "path": "",
-    "pending": false
-  },
   "busy": false,
   "refreshing": false,
   "lastError": {

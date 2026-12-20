@@ -11,7 +11,9 @@ import "../Model.js" as Model
 // (two for signing in: email or SSO).
 //
 //   notInstalled  Get Tresorit for Linux   opens the download page
-//   stopped       Resume syncing           service.startDaemon()
+//   stopped       (none)                   the hero's switch resumes, so the
+//                                          card only says so; the cursor
+//                                          lands on that switch
 //   signedOut     Sign in with email/SSO   service.signIn("email"|"sso"),
 //                                          which starts the daemon if needed
 //   unavailable   Try again                service.refresh()
@@ -48,7 +50,7 @@ Item {
     var s = root.strings
     if (!s) return []
     if (phase === "notInstalled") return [{ part: "install", label: s.t("setup.install") }]
-    if (phase === "stopped") return [{ part: "resume", label: s.t("setup.resume") }]
+    if (phase === "stopped") return []
     if (phase === "signedOut") return [
       { part: "email", label: s.t("setup.signInEmail") },
       { part: "sso", label: s.t("setup.signInSso") }
@@ -76,7 +78,10 @@ Item {
   readonly property string body: {
     if (!strings) return ""
     if (phase === "notInstalled") return strings.t("setup.notInstalledBody")
-    if (phase === "stopped") return strings.t("setup.stoppedBody")
+    // Resuming already (the hero's switch is on): "turn on the switch" would
+    // ask for what is happening.
+    if (phase === "stopped") return service && service.pendingAction === "starting"
+      ? strings.t("setup.startingBody") : strings.t("setup.stoppedBody")
     if (phase === "signedOut") return strings.t("setup.signedOutBody")
     // Nothing runs: the error ("didn't answer…") would contradict the way out.
     if (notRunning) return strings.t("setup.notRunningBody")
@@ -95,7 +100,7 @@ Item {
   // would only queue the same thing again. Trying again and the download
   // page stay available.
   readonly property bool waiting: !!service && (!!service.busy || String(service.pendingAction || "") !== "")
-    && (phase === "stopped" || phase === "signedOut" || notRunning)
+    && (phase === "signedOut" || notRunning)
 
   function canPress(part) {
     return part === "install" || part === "retry" || !root.waiting
@@ -111,7 +116,7 @@ Item {
       return
     }
     if (!root.service || !root.canPress(part)) return
-    if (part === "resume" || part === "start") root.service.startDaemon()
+    if (part === "start") root.service.startDaemon()
     else if (part === "email") root.service.signIn("email")
     else if (part === "sso") root.service.signIn("sso")
     else if (part === "retry") root.service.refresh()
@@ -157,6 +162,7 @@ Item {
     // Wraps when a translation makes the two sign-in buttons too wide.
     Flow {
       width: parent.width
+      visible: root.buttons.length > 0
       spacing: Style.space(8)
 
       Repeater {

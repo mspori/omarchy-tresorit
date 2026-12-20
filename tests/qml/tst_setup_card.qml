@@ -65,6 +65,45 @@ TestCase {
     Assert.deepEqual(names(c), ["startDaemon()"])
   }
 
+  // T56: can't reach Tresorit and no daemon process: never a dead end.
+  function test_unavailable_without_daemon_offers_start() {
+    var c = make({ phase: "unavailable", running: false, reachable: false, daemonProcess: false })
+    var s = card(c)
+    Assert.equal(s.title, "Can't reach Tresorit")
+    Assert.deepEqual(s.cursorItems, [{ id: "setup", parts: ["start", "retry"] }])
+    Assert.equal(s.body, "Tresorit isn't running. Start it to sync again.", "no contradicting error text")
+    Assert.equal(s.hint, "")
+    toSetup(c)
+    Assert.equal(at(c), "setup:setup:start")
+    enter(c)
+    c.handleMove(1, 0)
+    Assert.equal(at(c), "setup:setup:retry")
+    enter(c)
+    Assert.deepEqual(names(c), ["startDaemon()", "refresh()"])
+  }
+
+  function test_unavailable_with_daemon_or_unknown_retries_only() {
+    var values = [true, null]
+    for (var i = 0; i < values.length; i++) {
+      var c = make({ phase: "unavailable", running: false, reachable: false, daemonProcess: values[i] })
+      var s = card(c)
+      Assert.deepEqual(s.cursorItems, [{ id: "setup", parts: ["retry"] }], "daemonProcess " + values[i])
+      Assert.equal(s.hint, "")
+      Assert.notEqual(s.body, "Tresorit isn't running. Start it to sync again.")
+    }
+  }
+
+  function test_start_waits_while_busy_but_retry_works() {
+    var c = make({ phase: "unavailable", running: false, reachable: false, daemonProcess: false,
+                   pendingAction: "starting" })
+    var s = card(c)
+    Assert.ok(!s.canPress("start"), "start waits")
+    Assert.ok(s.canPress("retry"), "retry stays")
+    s.press("start")
+    s.press("retry")
+    Assert.deepEqual(names(c), ["refresh()"])
+  }
+
   function test_signed_out_email_and_sso() {
     var c = make({ phase: "signedOut", authenticated: false })
     var s = card(c)

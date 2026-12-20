@@ -38,6 +38,10 @@ QtObject {
   // the recent scan stopped at a limit (contracts §5 truncated)
   property bool recentTruncated: false
   property var drive: ({ mounted: false, path: "", pending: false })
+  // true | false | null (unknown); false lets "Can't reach Tresorit" offer
+  // "Start Tresorit" (T56)
+  property var daemonProcess: null
+  property bool tresorsLoading: false
   property bool busy: false
   property string pendingAction: ""
   property bool refreshing: false

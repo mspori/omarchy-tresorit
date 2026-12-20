@@ -113,7 +113,7 @@ seen from the real CLI.
 
 | folder | commands | what it shows |
 |---|---|---|
-| `stopped` | status, tresors, transfers, transfers-files | daemon not running. *Assumed:* `status` exits 0 with `Tresorit daemon:	not running` and `-` for the other values; the other commands fail with `CLIDaemonNotRunning`. |
+| `stopped` | status, tresors, transfers, transfers-files | paused: no tresorit process at all. `status` is real (T50 live run): it exits 0 with `Tresorit daemon:	unreachable` and `-` for the other values, the same word the CLI uses when the daemon process runs but doesn't answer. *Assumed:* the other commands fail with `CLIDaemonNotRunning`. |
 | `signed-out` | status, tresors, transfers, transfers-files | daemon running, `Logged in as:	-`, `Restriction state:	-`; the other commands fail with `CLINotLoggedIn` (*assumed*). |
 | `restricted` | status, tresors, transfers, transfers-files | `Restriction state:	Restricted`. The value is a string in the binary, but the real value seen for a restricted account is *assumed*. |
 | `syncing` | status, tresors, transfers, transfers-files | files left, `syncing` and `indexing` transfer statuses, `--files` rows with `uploading`/`downloading`. *Assumed:* the progress column format (`42%`, or `-` when unknown) and the `syncing` status word; `indexing` and `idle` are real. |

@@ -32,7 +32,8 @@ from typing import TYPE_CHECKING
 
 from . import cli, protocol, state
 from .errors import PluginError, from_cli_error
-from .parse import ParseError, ParseWarning, parse_status, parse_tresors
+from .daemon_process import read_status
+from .parse import ParseError, ParseWarning, parse_tresors
 from .paths import validate_drive_folder
 
 if TYPE_CHECKING:
@@ -136,7 +137,7 @@ def _drive_mount(args: argparse.Namespace, ctx: Context) -> protocol.Envelope:
     if not status_result.ok:
         raise _failure(status_result, "status")
     try:
-        info = parse_status(status_result.stdout)
+        info = read_status(status_result.stdout, ctx.env)
     except ParseError as error:
         raise PluginError(CODE_PARSE_FAILED, f"status: {error.code}") from error
     if info.daemon_state == "unreachable":

@@ -55,6 +55,13 @@ Item {
   property int signInPollIntervalMs: 2000
   property int signInPollTicks: 60
 
+  // Loading poll: right after the daemon starts it lists its tresors a few
+  // at a time (T50: 6 of 15 at first). While a snapshot says
+  // `tresorsLoading`, poll every loadingPollIntervalMs, for at most
+  // loadingPollTicks ticks (3 s × 60 = 3 minutes, the helper's window).
+  property int loadingPollIntervalMs: 3000
+  property int loadingPollTicks: 60
+
   // Starts another app from an argument list (never a shell string). Tests
   // replace it with a function that records the argv instead.
   property var launcher: function (argv) { Quickshell.execDetached(argv) }
@@ -105,6 +112,14 @@ Item {
   // miss newer files (contracts §5). Not in §10 yet; added by T33.
   property bool recentTruncated: false
   property var drive: ({ mounted: false, path: "", pending: false })
+  // Whether this user's tresorit-daemon process runs: true, false, or null
+  // when unknown (no snapshot yet, or the helper couldn't tell). Taken even
+  // from a snapshot that is otherwise kept back, so "can't reach Tresorit"
+  // can offer to start it when nothing runs. Not in §10 yet (T56).
+  property var daemonProcess: null
+  // The daemon started moments ago and has listed fewer tresors than last
+  // time: more are probably on the way (loadingPoll). Not in §10 yet (T56).
+  property bool tresorsLoading: false
   // True while an action runs or waits in the queue.
   readonly property bool busy: _actionActive || _queuedAction !== null
   // A service-level change in progress, for the hero ("Starting sync…"):
@@ -121,6 +136,7 @@ Item {
 
   readonly property bool startupRampActive: startupRamp.running
   readonly property bool signInPollActive: signInPoll.running
+  readonly property bool loadingPollActive: loadingPoll.running
   // True while the Activity tab is live: activity is polled and recent kept fresh.
   readonly property bool activityActive: panelOpen && activityVisible && authenticated && running
 
@@ -407,6 +423,7 @@ Item {
       setStatusError(parseFailedError("schema " + String(snapshot.schema)))
       return false
     }
+    daemonProcess = typeof snapshot.daemonProcess === "boolean" ? snapshot.daemonProcess : null
     if (snapshot.snapshotValid === false) {
       // Keep the previous state, only surface the error.
       setStatusError(helperError(snapshot.error, stderr))
@@ -416,8 +433,14 @@ Item {
     // The account first: a changed accountKey resets the Activity tab, and
     // doing that before `authenticated`/`running` make the tab live means the
     // first recent run is already the new account's.
-    account = str(snapshot.account)
-    accountKey = str(snapshot.accountKey)
+    // While paused the CLI doesn't say who is signed in (it prints `-`).
+    // Nobody can sign in or out while the daemon is down, so the account
+    // last seen is still the one: keep it for the footer.
+    const pausedWithoutAccount = str(snapshot.phase) === "stopped" && str(snapshot.account) === ""
+    if (!pausedWithoutAccount) {
+      account = str(snapshot.account)
+      accountKey = str(snapshot.accountKey)
+    }
     installed = snapshot.installed === true
     running = snapshot.running === true
     authenticated = snapshot.authenticated === true
@@ -428,6 +451,7 @@ Item {
     _applyDrive(snapshot.drive)
     _applyTotals(snapshot.totals)
     _applyTresors(snapshot.tresors)
+    tresorsLoading = snapshot.tresorsLoading === true
     // While the Activity tab is live, `activity` owns the file rows; the
     // snapshot's (usually empty) list would make them flicker.
     if (Array.isArray(snapshot.activeFiles) && !activityActive) _applyActiveFiles(snapshot.activeFiles)
@@ -1389,6 +1413,13 @@ Item {
 
   // Signed out or another account signed in: drop the old account's rows.
   onAccountKeyChanged: _resetActivity()
+  // A short tresor list after a start: poll until it's complete.
+  onTresorsLoadingChanged: {
+    if (tresorsLoading && !loadingPoll.running) {
+      loadingPoll.ticks = 0
+      loadingPoll.restart()
+    }
+  }
   onAuthenticatedChanged: {
     if (authenticated) signInPoll.stop()
     else _resetActivity()
@@ -1428,6 +1459,22 @@ Item {
       ticks += 1
       if (root.running || ticks >= root.startupRampTicks) startupRamp.running = false
       else root.refresh()
+    }
+  }
+
+  Timer {
+    id: loadingPoll
+    property int ticks: 0
+    interval: root.loadingPollIntervalMs
+    repeat: true
+    running: false
+    onTriggered: {
+      ticks += 1
+      if (!root.tresorsLoading || ticks > root.loadingPollTicks) {
+        loadingPoll.stop()
+        return
+      }
+      root.refresh()
     }
   }
 

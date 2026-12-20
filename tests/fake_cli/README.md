@@ -38,6 +38,7 @@ with fake.edit() as state: ...             # locked read-modify-write
 | `FAKE_TRESORIT_ROOT` | `tmpdir` (required by the fake) |
 | `FAKE_TRESORIT_STATE` | the state file (required) |
 | `FAKE_TRESORIT_LOG` | optional; one JSON line per call: `{"argv", "ts", "pid"}` |
+| `TRESORIT_PROC_ROOT` | `tmpdir/proc`: the fake's process list, read by the helper instead of `/proc` |
 
 HOME and the XDG folders are always re-pointed, whatever `base_env` holds.
 `XDG_RUNTIME_DIR`, `WAYLAND_DISPLAY`, `HYPRLAND_INSTANCE_SIGNATURE` and
@@ -92,6 +93,17 @@ print the fixture's stdout byte for byte with the same exit code.
 `test_fake_cli.py` checks this. `live` also covers the `--tresor` variants,
 `logging --status` and `proxy --status`.
 
+### Process list (`tmpdir/proc`)
+
+The real CLI prints `Tresorit daemon: unreachable` both while paused and
+while the daemon is starting or hung; the helper tells them apart by looking
+for a `tresorit-daemon` process. After every call, and on every state change
+through `FakeCli`, the fake lays out `tmpdir/proc` like `/proc`: `uptime`, a
+`tresorit` app process (pid 4241, which must never count; each process has
+`comm`, `cmdline`, `stat` and a `status` with this user's `Uid:`) and, while
+`running` is true, a `tresorit-daemon` process (pid 4242) whose start time
+is `daemonStartedAt` (unix time; `start` sets it, default an hour ago).
+
 `stopped` and `signed-out` hold the small default tresor set (Documents,
 Photos, Shared Projects). The CLI hides it in those states, but `start` or
 `login` brings it back.
@@ -104,6 +116,9 @@ Photos, Shared Projects). The CLI hides it in those states, but `start` or
   "account": "user@example.com",          // null = signed out
   "restriction": "Normal",
   "drive": "",                            // Drive mount path, "" = not mounted
+  "reachable": false,                     // optional: process runs, status says unreachable
+  "daemonStartedAt": 1766150000.0,        // optional: daemon start (unix time) for tmpdir/proc
+  "tresorsLoaded": 2,                     // optional: `tresors` lists only the first N
   "tresors": [
     {"name": "Projects", "id": "id1",     // id optional, defaults to name
      "syncPath": "/home/u/Tresorit/Projects (id1)",   // null = not synced
@@ -161,11 +176,14 @@ the fake exit 2 if written into the state by hand.
 
 ### Raw output for cases the state can't express
 
-The state only knows "running" and "not running", and every synced tresor
-gets a transfers row. For anything else, replace the output with `respond()`:
+Besides `running`, the state knows `"reachable": false` (the daemon
+process runs but `status` says `unreachable`: starting or hung) and
+`"tresorsLoaded": N` (`tresors` lists only the first N tresors, like a
+daemon that is still loading them). Every synced tresor gets a transfers
+row. For anything else, replace the output with `respond()`:
 
 ```python
-# A daemon state other than running / not running:
+# A daemon state other than running / unreachable:
 fake.respond("status", "Tresorit daemon:\tstarting\nDrive mount path:\t-\n"
                        "Logged in as:\t-\nRestriction state:\t-\n")
 # A synced tresor (Photos) with no transfers row:
@@ -182,9 +200,9 @@ specific) when both are called.
 
 | command | rules |
 |---|---|
-| `status` | always works; hides account, Drive and restriction while stopped, and Drive and restriction while signed out |
+| `status` | always works; `Tresorit daemon: unreachable` with `-` everywhere else while stopped (the real CLI's output, T50) or while `"reachable": false`; hides Drive and restriction while signed out |
 | `tresors`, `transfers [--files] [--tresor X]` | need the daemon (`CLIDaemonNotRunning`), then an account (`CLINotLoggedIn`); `--tresor` of an unsynced tresor → `CLITresorNotSynced` (*assumed*) |
-| `start`, `stop` | always succeed, also when already in that state |
+| `start`, `stop` | always succeed, also when already in that state; both clear `reachable`, `start` from stopped sets `daemonStartedAt` |
 | `sync --start X --path P` | `CLIAlreadySynced`; P missing, relative, not a directory, not writable or overlapping Drive → `CLIInvalidSyncPath`; P overlapping another synced tresor → `CLICantSyncTresor`; no `--path` → `CLIInvalidSyncPath` (*assumed*) |
 | `sync --stop X` | not synced → `CLITresorNotSynced`; drops its active files |
 | `drive --mount P` | creates P if its parent exists; relative, parent missing or inside a synced tresor → `CLIInvalidDriveMountPath`; remounts if mounted. With `"driveNeedsFuse": true` in the state (`fake.drive_needs_fuse()`; `drive_needs_fuse(False)` switches it off) it creates P, then prints the real no-FUSE-2 error (`UnexpectedError`, `AsyncAPILibraryNotFound` trace, `tests/fixtures/cli/drive-errors/`) and exits 2 without mounting |

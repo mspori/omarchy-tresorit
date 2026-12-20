@@ -177,6 +177,7 @@
   "notify.signedOutBody": "Sign in again to keep your files in sync.",
   "hero.pause": "Pause syncing",
   "hero.resume": "Resume syncing",
+  "hero.pauseHint": "Pause syncing. This also closes the Tresorit app",
   "hero.filesLeft": {
     "one": "%1 file left",
     "other": "%1 files left"
@@ -196,6 +197,8 @@
   "setup.unavailableTitle": "Can't reach Tresorit",
   "setup.unavailableBody": "Tresorit didn't answer. It may still be starting.",
   "setup.retry": "Try again",
+  "setup.start": "Start Tresorit",
+  "setup.notRunningBody": "Tresorit isn't running. Start it to sync again.",
   "tresor.section.synced": "SYNCED",
   "tresor.section.available": "AVAILABLE",
   "tresor.empty": "No tresors yet",

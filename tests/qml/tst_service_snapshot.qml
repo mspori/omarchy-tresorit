@@ -217,6 +217,73 @@ TestCase {
     })
   }
 
+  // T56: the real CLI prints `-` for the account while paused; the footer
+  // keeps the account last seen.
+  function test_paused_keeps_the_known_account(done) {
+    var log = newLog()
+    makeService({ helperCommand: fake("idle.json", 0, log) })
+    waitFor(loaded, done, function () {
+      Assert.equal(service.account, "user@example.com")
+      service.helperCommand = fake("stopped-real.json", 0, log)
+      service.refresh()
+      waitFor(function () { return loaded() && service.phase === "stopped" }, done, function () {
+        Assert.equal(service.account, "user@example.com", "account kept while paused")
+        Assert.notEqual(service.accountKey, "", "account key kept while paused")
+        Assert.equal(service.running, false)
+        Assert.ok(service.daemonProcess === false, "daemonProcess false")
+        done()
+      })
+    })
+  }
+
+  function test_paused_from_the_start_knows_no_account(done) {
+    makeService({ helperCommand: fake("stopped-real.json", 0, newLog()) })
+    waitFor(loaded, done, function () {
+      Assert.equal(service.phase, "stopped")
+      Assert.equal(service.account, "")
+      done()
+    })
+  }
+
+  function test_daemon_process_from_a_kept_back_snapshot(done) {
+    makeService({ helperCommand: fake("unavailable-no-daemon.json", 0, newLog()) })
+    waitFor(function () { return !service.refreshing && service.lastError !== null }, done, function () {
+      Assert.equal(service.hasSnapshot, false, "snapshot kept back")
+      Assert.ok(service.daemonProcess === false, "but the process fact is taken")
+      done()
+    })
+  }
+
+  function test_loading_poll_until_the_list_is_complete(done) {
+    var log = newLog()
+    makeService({ helperCommand: fake("idle-loading.json", 0, log), loadingPollIntervalMs: 150 })
+    waitFor(function () { return loaded() && service.tresorsLoading }, done, function () {
+      Assert.ok(service.loadingPollActive, "loading poll runs")
+      Assert.equal(service.tresors.length, 1)
+      delay(700, done, function () {
+        readLog(log, done, function (runs) {
+          Assert.ok(runs.length >= 3, "polled while loading, got " + runs.length)
+          service.helperCommand = fake("idle.json", 0, log)
+          waitFor(function () { return !service.tresorsLoading && !service.loadingPollActive }, done, function () {
+            Assert.equal(service.tresors.length, 2, "the full list replaced the short one")
+            done()
+          })
+        })
+      })
+    })
+  }
+
+  function test_loading_poll_gives_up(done) {
+    makeService({ helperCommand: fake("idle-loading.json", 0, newLog()),
+                  loadingPollIntervalMs: 50, loadingPollTicks: 3 })
+    waitFor(function () { return loaded() && service.tresorsLoading }, done, function () {
+      waitFor(function () { return !service.loadingPollActive }, done, function () {
+        Assert.ok(service.tresorsLoading, "still loading, but no more fast polls")
+        done()
+      })
+    })
+  }
+
   function test_startup_ramp_gives_up(done) {
     makeService({ helperCommand: fake("stopped.json", 0, newLog()),
                   startupRampIntervalMs: 50, startupRampTicks: 4 })

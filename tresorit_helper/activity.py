@@ -37,7 +37,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from . import cli, paths, protocol, recent, state
+from . import cli, daemon_process, paths, protocol, recent, state
 from .errors import PluginError, from_cli_error
 from .parse import ParseError, ParseWarning, StatusInfo, TresorRow, parse_status, parse_tresors
 from .snapshot import match_transfers
@@ -194,10 +194,15 @@ def _read_cache(account: str, command: str) -> _Cache | None:
     return _Cache(_rows_from_cache(cache), cache["savedAt"], misses)
 
 
-def _write_cache(account: str, rows: Sequence[TresorRow], command: str, labels: Sequence[str] = ()) -> None:
+def _write_cache(
+    account: str, rows: Sequence[TresorRow], command: str, labels: Sequence[str] = (), young: bool = False
+) -> None:
     """Refresh the tresor cache, and note which `labels` it still lacks.
 
-    Failure only costs a `tresors` call next time.
+    Failure only costs a `tresors` call next time. `young` (the daemon
+    started moments ago): a list that lacks cached tresors or tresors with a
+    remembered folder may still be loading and never replaces the cache, as
+    in `status` (snapshot.py), so the next snapshot still sees it's short.
     """
     if not rows:
         return  # an empty list (daemon still loading) never replaces the cache
@@ -205,6 +210,14 @@ def _write_cache(account: str, rows: Sequence[TresorRow], command: str, labels: 
     unknown = [label for label in labels if label not in known][:MISSES_MAX]
     try:
         with state.StateStore() as store:
+            if young:
+                cache = store.tresor_cache(account)
+                cached = [str(item.get("id", "")) for item in (cache or {}).get("rows", [])]
+                if daemon_process.list_may_be_partial(
+                    (row.id for row in rows), cached, store.sync_paths(account).keys()
+                ):
+                    _log(command, "tresor list may still be loading; cache kept")
+                    return
             store.set_tresor_cache(account, [
                 {"id": row.id, "name": row.name, "rawName": row.raw_name, "syncPath": row.sync_path}
                 for row in rows
@@ -242,7 +255,8 @@ def _fetch_rows(
         _log(command, f"tresors: skipped {len(warnings)} line(s)")
         if not rows:
             return None, PluginError(CODE_PARSE_FAILED, "tresors: no usable line")
-    _write_cache(account, rows, command, labels)
+    young = daemon_process.is_young(daemon_process.find_daemon(ctx.env))
+    _write_cache(account, rows, command, labels, young=young)
     return rows, None
 
 

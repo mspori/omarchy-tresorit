@@ -57,7 +57,9 @@ class StatusFixtureTests(unittest.TestCase):
     def test_stopped(self) -> None:
         info = parse_status(fixture("stopped", "status")[0])
         self.assertFalse(info.running)
-        self.assertEqual(info.daemon_state, "not running")
+        # The real CLI's word while paused (T50); the snapshot tells paused
+        # from hung by the process list (daemon_process.refine_status).
+        self.assertEqual(info.daemon_state, "unreachable")
         self.assertFalse(info.authenticated)
         self.assertEqual((info.account, info.restriction, info.drive_mount_path), ("", "", ""))
 

@@ -50,7 +50,8 @@ from typing import TYPE_CHECKING, Any
 
 from . import cli, locations, protocol, state
 from .errors import PluginError, from_cli_error
-from .parse import ParseError, ParseWarning, StatusInfo, TresorRow, parse_status, parse_tresors
+from .daemon_process import read_status
+from .parse import ParseError, ParseWarning, StatusInfo, TresorRow, parse_tresors
 from .paths import (
     PathPolicyError,
     folder_entry_count,
@@ -161,7 +162,7 @@ def sync_context(ctx: Context, tresor_id: str, account_key: str | None) -> SyncC
     if not result.ok:
         raise _read_failure(result, "status")
     try:
-        info: StatusInfo = parse_status(result.stdout)
+        info: StatusInfo = read_status(result.stdout, ctx.env)
     except ParseError as error:
         raise PluginError("plugin.parseFailed", f"status: {error.code}") from error
     if info.daemon_state == DAEMON_UNREACHABLE:

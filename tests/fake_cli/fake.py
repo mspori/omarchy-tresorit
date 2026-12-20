@@ -15,6 +15,9 @@ from __future__ import annotations
 import contextlib
 import copy
 import fcntl
+import functools
+import importlib.machinery
+import importlib.util
 import json
 import os
 import pwd
@@ -35,6 +38,17 @@ RuleKey = str | Sequence[str]
 
 # Session variables that could let a child reach the real desktop session.
 DROPPED_ENV = ("XDG_RUNTIME_DIR", "WAYLAND_DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE", "DISPLAY")
+
+
+@functools.cache
+def _cli_module() -> Any:
+    """The fake script as a module (for `write_proc`); it has no .py suffix."""
+    loader = importlib.machinery.SourceFileLoader("fake_tresorit_cli", str(CLI_PATH))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
 
 
 def scenario_names() -> list[str]:
@@ -152,6 +166,7 @@ class FakeCli:
             FAKE_TRESORIT_ROOT=str(self.root),
             FAKE_TRESORIT_STATE=str(self.state_path),
             FAKE_TRESORIT_LOG=str(self.log_path),
+            TRESORIT_PROC_ROOT=str(self.root / "proc"),
         )
         env.update(overrides or {})
         self.env: dict[str, str] = env
@@ -172,6 +187,7 @@ class FakeCli:
         temp = self.state_path.with_suffix(".tmp")
         temp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         os.replace(temp, self.state_path)
+        _cli_module().write_proc(str(self.root), dict(data))
 
     @contextlib.contextmanager
     def edit(self) -> Iterator[dict[str, Any]]:

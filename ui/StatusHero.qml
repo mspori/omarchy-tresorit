@@ -183,9 +183,13 @@ Column {
       onToggled: root.toggle()
 
       readonly property string hint: root.switchOn ? root.tr("hero.pause") : root.tr("hero.resume")
+      // Where the user decides: pausing stops the daemon, which takes the
+      // open Tresorit app window with it (T50).
+      readonly property string tooltip: root.switchOn ? root.tr("hero.pauseHint") : hint
 
       Accessible.role: Accessible.CheckBox
       Accessible.name: hint
+      Accessible.description: tooltip !== hint ? tooltip : ""
       Accessible.checkable: true
       Accessible.checked: root.switchOn
       Accessible.onPressAction: root.toggle()
@@ -193,7 +197,7 @@ Column {
 
       PanelToolTip {
         visible: switchSlot.containsMouse
-        text: switchSlot.hint
+        text: switchSlot.tooltip
         fontFamily: root.fontFamily
       }
     }

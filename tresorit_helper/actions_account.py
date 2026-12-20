@@ -28,7 +28,8 @@ from typing import TYPE_CHECKING
 
 from . import cli, protocol, state
 from .errors import PluginError, from_cli_error, lookup, trim_detail
-from .parse import ParseError, StatusInfo, parse_status
+from .daemon_process import read_status
+from .parse import ParseError, StatusInfo
 
 if TYPE_CHECKING:
     from .main import Context
@@ -72,7 +73,7 @@ def _read_status(ctx: Context) -> StatusInfo:
             raise from_cli_error(result.error)
         raise PluginError("plugin.unknown", f"status exited with {result.exit_code}")
     try:
-        return parse_status(result.stdout)
+        return read_status(result.stdout, ctx.env)
     except ParseError as error:
         raise PluginError("plugin.parseFailed", f"status: {error.code}") from None
 

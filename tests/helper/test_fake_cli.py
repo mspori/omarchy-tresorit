@@ -126,6 +126,33 @@ class DaemonAndAccountTest(FakeCliCase):
         self.assertEqual(fake.run("-p", "status").stdout, fixture("live", "status")[0])
         self.assertEqual(fake.run("-p", "tresors").stdout, fixture("live", "tresors")[0])
 
+    def test_proc_follows_the_daemon(self) -> None:
+        # The helper tells paused from hung by this (TRESORIT_PROC_ROOT).
+        fake = self.fake()
+        proc = Path(fake.env["TRESORIT_PROC_ROOT"])
+        daemon = proc / "4242" / "comm"
+        self.assertEqual(daemon.read_text(), "tresorit-daemon\n")
+        self.assertEqual((proc / "4241" / "comm").read_text(), "tresorit\n")  # the app never counts
+        self.assertOk(fake.run("stop"))
+        self.assertFalse(daemon.exists())
+        self.assertOk(fake.run("start"))
+        self.assertTrue(daemon.exists())
+        fake.update(running=False)  # state edits from the test update it too
+        self.assertFalse(daemon.exists())
+
+    def test_unreachable_while_the_process_runs(self) -> None:
+        fake = self.fake()
+        fake.update(reachable=False)
+        self.assertTrue(fake.run("-p", "status").stdout.startswith("Tresorit daemon:\tunreachable\n"))
+        self.assertCliError(fake.run("-p", "tresors"), "CLIDaemonNotRunning")
+        self.assertTrue((Path(fake.env["TRESORIT_PROC_ROOT"]) / "4242").is_dir())
+
+    def test_tresors_loaded_lists_the_first_n(self) -> None:
+        fake = self.fake()
+        full = fake.run("-p", "tresors").stdout.splitlines()
+        fake.update(tresorsLoaded=2)
+        self.assertEqual(fake.run("-p", "tresors").stdout.splitlines(), full[:2])
+
     def test_logout_keeps_sync_config_and_login_restores_it(self) -> None:
         fake = self.fake("drive-mounted")
         self.assertOk(fake.run("logout"))

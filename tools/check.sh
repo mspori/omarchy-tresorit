@@ -193,10 +193,7 @@ step_qmllint() {
   local files=(ui/**/*.qml ui/**/*.js) f
   [[ -f Service.qml ]] && files+=(Service.qml)
   [[ -f Model.js ]] && files+=(Model.js)
-  # Panel.qml is still the v1 panel until T47 makes it import ui/PanelContent.
-  if [[ -f Panel.qml && -f ui/PanelContent.qml ]] && grep -v '^[[:space:]]*//' Panel.qml | grep -Eq '(^|[^[:alnum:]_])PanelContent[[:space:]]*\{'; then
-    files+=(Panel.qml)
-  fi
+  [[ -f Panel.qml ]] && files+=(Panel.qml)
   ((${#files[@]})) || { skip "no QML/JS files to lint"; return; }
 
   local qmllint

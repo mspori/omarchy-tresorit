@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons as Commons
+import "Model.js" as Model
 import "ui/NotificationRules.js" as NotificationRules
 
 // Tresorit state for the panel: reads the settings, polls the helper's
@@ -542,23 +543,13 @@ Item {
       drive = { mounted: mounted, path: path, pending: pending }
   }
 
-  // Progress of the current syncing run: the largest filesLeft seen in the
-  // run is the total, so progress = 1 − left / max; -1 when not syncing or
-  // unknown. TODO(T47): switch to Model.progressValue (T28) once Model.js on
-  // this branch is v2.
+  // Progress of the current syncing run (Model.progressValue): the largest
+  // filesLeft seen in the run is the total, so progress = 1 − left / max;
+  // -1 when not syncing or unknown, which also ends the run.
   function _updateProgress() {
-    if (_snapshotPhase !== "syncing") {
-      _progressMax = 0
-      progress = -1
-      return
-    }
-    var left = totals.filesLeft
-    if (!(left > 0)) {
-      progress = -1
-      return
-    }
-    _progressMax = Math.max(_progressMax, left)
-    progress = 1 - left / _progressMax
+    const next = Model.progressValue(totals, _progressMax, _snapshotPhase)
+    _progressMax = next.max
+    progress = next.value
   }
 
   // ---- optimistic state ------------------------------------------------

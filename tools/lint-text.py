@@ -99,9 +99,8 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
-# v1 files that set textFormat nowhere. T47 replaces Panel.qml (drop it from
-# here then); T48 deletes the rest and this constant.
-LEGACY_V1_FILES = frozenset({"Panel.qml", "TresoritIcon.qml"})
+# v1 files that set textFormat nowhere. T48 deletes them and this constant.
+LEGACY_V1_FILES = frozenset({"TresoritIcon.qml"})
 
 SUPPRESS = "lint-text: trusted"
 

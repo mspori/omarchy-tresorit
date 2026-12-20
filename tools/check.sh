@@ -105,10 +105,10 @@ skip() {
 }
 
 # 1. Python tests -----------------------------------------------------------
-# tests/__init__.py and tests/helper/__init__.py make discovery find both the
-# legacy tests/test_status.py and tests/helper/test_*.py.
+# tests/__init__.py and tests/helper/__init__.py make discovery find
+# tests/helper/test_*.py.
 step_python() {
-  local files=(tests/test_*.py tests/**/test_*.py)
+  local files=(tests/**/test_*.py)
   ((${#files[@]})) || { skip "no tests/**/test_*.py"; return; }
   # unittest discovery silently skips a directory that isn't a package.
   local f dir missing=()
@@ -130,8 +130,7 @@ step_python() {
 # 2. JS tests ---------------------------------------------------------------
 step_js() {
   local files=(tests/js/test_*.js) rc=0 f
-  [[ -f tests/test_model.js ]] && files+=(tests/test_model.js)
-  ((${#files[@]})) || { skip "no tests/js/test_*.js or tests/test_model.js"; return; }
+  ((${#files[@]})) || { skip "no tests/js/test_*.js"; return; }
   command -v node >/dev/null || { echo "node not found"; return 1; }
   for f in "${files[@]}"; do
     if node "$f"; then

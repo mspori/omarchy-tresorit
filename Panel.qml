@@ -21,6 +21,8 @@ Panel {
   // through createObject() so they apply before the first poll.
   property alias helperCommand: tresorit.helperCommand
   property alias launcher: tresorit.launcher
+  // The IPC handler, for tests.
+  readonly property alias ipcHandler: ipc
 
   // The panel body and its key catcher, null until the panel first opens
   // (KeyboardPanel builds its content lazily and keeps it after that).
@@ -191,6 +193,7 @@ Panel {
   }
 
   Commons.ShellIpc {
+    id: ipc
     target: root.ipcTarget
     function open(): void { root.open() }
     function close(): void { root.close() }

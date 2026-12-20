@@ -373,7 +373,7 @@ class SafetyTests(StateTestCase):
 
 
 class MigrationTests(StateTestCase):
-    # Shapes from v1's tests/test_status.py and status.migrate_state.
+    # Shapes v1.0.0's helper wrote (its migrate_state and tests).
     def v1(self) -> dict:
         return {"version": 1, "accounts": {
             account_key(ACCOUNT): {"folder-id": "/sync", "bad": "relative"},

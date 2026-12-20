@@ -28,13 +28,13 @@ TestCase {
   }
 
   // Syncing two files in Documents; Photos available. Actions succeed.
-  function helper() {
+  function helper(log) {
     return ["python3", "-I", repo + "/tests/qml/fake-helper.py",
       "--fixture", fixture("envelope-done.json"),
       "--map", "status=" + fixture("syncing-2.json"),
       "--map", "activity=" + fixture("activity-2.json"),
       "--map", "recent=" + fixture("recent.json"),
-      "--log", tmp + "/panel-helper.log"]
+      "--log", log || tmp + "/panel-helper.log"]
   }
 
   FileView { id: panelSource; blockLoading: true }
@@ -57,11 +57,11 @@ TestCase {
     return Qt.createComponent("file://" + copy)
   }
 
-  function make() {
+  function make(log) {
     var pc = panelComponent()
     Assert.equal(pc.status, Component.Ready, pc.errorString())
     panel = pc.createObject(root, {
-      helperCommand: helper(),
+      helperCommand: helper(log),
       launcher: function(argv) { root.launches = root.launches.concat([argv]) }
     })
     Assert.ok(panel, "Panel created")
@@ -173,6 +173,87 @@ TestCase {
       Assert.equal(row.pending, "enabling")
       done()
     })
+  }
+
+  // The fake helper's log: one argument array per run.
+  function readLog(log, done, then) {
+    var proc = readerComponent.createObject(root, { command: ["cat", log] })
+    proc.exited.connect(guard(done, function() {
+      var lines = String(proc.out).split("\n").filter(function(l) { return l !== "" })
+      proc.destroy()
+      then(lines.map(function(l) { return JSON.parse(l) }))
+    }))
+    proc.running = true
+  }
+
+  // Every function of the IPC handler itself, so a swapped or miswired body
+  // (pause starting the daemon, stopSync enabling) fails here.
+  function test_ipc_handler_functions(done) {
+    var log = tmp + "/panel-ipc-" + Date.now() + ".log"
+    var p = make(log)
+    var h = p.ipcHandler
+    Assert.ok(h, "IPC handler")
+    Assert.equal(h.target, "mspori.tresorit")
+    function idle() { return p.service.hasSnapshot && !p.service.refreshing && !p.service.busy }
+    waitFor(idle, done, function() {
+      h.open()
+      Assert.equal(p.opened, true, "open")
+      h.close()
+      Assert.equal(p.opened, false, "close")
+      h.show()
+      Assert.equal(p.opened, true, "show")
+      h.hide()
+      Assert.equal(p.opened, false, "hide")
+      h.toggle()
+      Assert.equal(p.opened, true, "toggle opens")
+      h.toggle()
+      Assert.equal(p.opened, false, "toggle closes")
+
+      Assert.equal(h.status(), "Syncing 2 files")
+      Assert.equal(h.statusJson(), p.statusJson())
+      Assert.equal(JSON.parse(h.statusJson()).phase, "syncing")
+
+      Assert.equal(h.startSync("Nope"), "invalid-target")
+      Assert.equal(h.stopSync("Photos"), "unchanged", "stopSync on an unsynced tresor")
+      Assert.equal(h.startSync("Documents"), "unchanged", "startSync on a synced tresor")
+      Assert.equal(h.stopSync("Documents"), "queued")
+      var row = p.service.tresors.filter(function(t) { return t.id === "Documents" })[0]
+      Assert.equal(row.pending, "disabling", "stopSync disables")
+      waitFor(idle, done, function() {
+        Assert.equal(h.startSync("Photos"), "queued")
+        row = p.service.tresors.filter(function(t) { return t.id === "Photos" })[0]
+        Assert.equal(row.pending, "enabling", "startSync enables")
+        waitFor(idle, done, function() {
+          Assert.equal(h.pause(), "ok")
+          waitFor(idle, done, function() {
+            Assert.equal(h.resume(), "ok")
+            waitFor(idle, done, function() {
+              readLog(log, done, function(before) {
+                var cmds = before.map(function(r) { return r[0] })
+                var actions = cmds.filter(function(c) { return ["sync-enable", "sync-disable", "start", "stop"].indexOf(c) >= 0 })
+                Assert.deepEqual(actions, ["sync-disable", "sync-enable", "stop", "start"], "pause stops, resume starts")
+                Assert.equal(h.refresh(), "ok")
+                waitFor(idle, done, function() {
+                  readLog(log, done, function(after) {
+                    Assert.equal(after.length, before.length + 1, "refresh ran the helper once")
+                    Assert.equal(after[after.length - 1][0], "status")
+                    done()
+                  })
+                })
+              })
+            })
+          })
+        })
+      })
+    })
+  }
+
+  Component {
+    id: readerComponent
+    Process {
+      readonly property string out: collector.text
+      stdout: StdioCollector { id: collector; waitForEnd: true }
+    }
   }
 
   function test_picker_closes_and_reopens_on_the_tresor(done) {

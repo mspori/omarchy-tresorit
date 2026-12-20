@@ -93,15 +93,12 @@ tools/
 
 The module → file map above is the one the rebuild tasks were split along.
 
-**Legacy v1 files during the rebuild.** `status.py`, `tests/test_status.py`,
-`tests/test_model.js`, the root `TresoritIcon.qml` and the old `Panel.qml` stay
-untouched until the new `Panel.qml` replaces them or they are deleted. `Service.qml` and
-`Model.js` are rewritten in place; `tests/test_model.js` is deleted together
-with the `Model.js` rewrite. The old `Panel.qml` does not work against the new
-`Model.js`/`Service.qml` until the new `Panel.qml` lands; that is expected on
-the integration branch. `tools/check.sh` lints `ui/`, `Service.qml` and
-`Model.js`, and `Panel.qml` only once the new one has landed. It runs the
-legacy `tests/test_status.py` until that file is deleted.
+**v1 code is gone.** v1's single-file Python helper and its tests, its
+root-level icon component and its panel were replaced by `helper.py` +
+`tresorit_helper/`, the `ui/` icon and the new `Panel.qml`. The v1
+safety behaviours they tested live on in `tests/helper/` (ports are marked
+"Ported from v1"). `tools/check.sh` lints `ui/`, `Service.qml`, `Model.js` and
+`Panel.qml`.
 
 ## 2. Helper invocation
 
@@ -323,7 +320,8 @@ v1's `fileHistoryLimit` is dropped and ignored if present.
 ```
 Migration: read v1/v2 `sync-paths.json` (also from the legacy plugin id dir
 `michaelspori.tresorit`), keep `syncPaths`, drop `activeFiles`/`completedFiles`,
-write v3, then delete the old `sync-paths.json` and its `.lock`.
+write v3, then rename the old `sync-paths.json` to
+`sync-paths.json.migrated-<UTC stamp>` (kept as a backup) and delete its `.lock`.
 `tresorCache.rows` items are `{"id", "name", "rawName", "syncPath"}` (a subset of
 the §4 tresor rows). `tresorCache` lets `activity` map transfers to tresors
 without the slow `tresors` call.

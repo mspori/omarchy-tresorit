@@ -233,8 +233,9 @@ Item {
           objectName: "tresorSectionHeader"
           visible: entry.firstSynced || entry.firstAvailable
           // Space above AVAILABLE, between the groups.
+          // Flush with the panel edge, like the Activity tab's headers and
+          // Omarchy's own panels (Dropbox, Bluetooth); the rows inset.
           topPadding: Math.ceil(fontSize * 0.15) + (entry.firstAvailable && root.syncedCount > 0 ? Style.space(10) : 0)
-          leftPadding: Style.space(10)
           text: !root.strings ? "" : (entry.firstSynced
             ? root.strings.t("tresor.section.synced")
             : root.strings.t("tresor.section.available"))

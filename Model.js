@@ -61,8 +61,9 @@ var FUTURE_SKEW_SEC = 3600
 //       ? when.date.toLocaleDateString(Qt.locale(Commons.I18n.formatLocale), Locale.ShortFormat)
 //       : when
 // A missing or invalid timestamp (not a number, zero or negative, or beyond
-// the range a JS Date can hold) gives "Unknown time".
-function relativeTime(timestampSec, nowMs, trn, tr, fmt) {
+// the range a JS Date can hold) gives "Unknown time". With `inline` true the
+// time sits mid-line ("Documents · just now") and "Just now" is lowercase.
+function relativeTime(timestampSec, nowMs, trn, tr, fmt, inline) {
   var t = translator(tr)
   var ts = typeof timestampSec === "number" || (typeof timestampSec === "string" && timestampSec.trim() !== "")
     ? Number(timestampSec) : NaN
@@ -74,7 +75,7 @@ function relativeTime(timestampSec, nowMs, trn, tr, fmt) {
   if (!isFinite(now)) now = Date.now()
   var diff = Math.floor(now / 1000 - ts)
   if (diff < -FUTURE_SKEW_SEC) return { date: date }
-  if (diff < 60) return t("time.justNow", "Just now")
+  if (diff < 60) return inline === true ? t("time.justNowInline", "just now") : t("time.justNow", "Just now")
   var minutes = Math.floor(diff / 60)
   if (minutes < 60) return plural(trn, "time.minutesAgo", minutes, fmt)
   var hours = Math.floor(minutes / 60)
@@ -286,11 +287,11 @@ var ENGLISH = {
     "%2 already contains %1 item. It stays there and will be uploaded to %3.",
     "%2 already contains %1 items. They stay there and will be uploaded to %3."
   ],
-  "confirm.mergeConfirm": "Sync and upload",
+  "confirm.mergeConfirm": "Sync here",
   "confirm.moveTitle": "Move the sync folder?",
   "confirm.moveMessage": "%1 will sync to %2 from now on. The old folder stays on disk with its files.",
   "confirm.moveConfirm": "Move",
-  "confirm.forgetTitle": "Forget the last folder?",
+  "confirm.forgetTitle": "Forget this tresor's folder?",
   "confirm.forgetMessage": "Tresorit will no longer remember %2 as the folder for %1. No files are deleted.",
   "confirm.forgetConfirm": "Forget",
   "confirm.signOutTitle": "Sign out of Tresorit?",
@@ -301,7 +302,20 @@ var ENGLISH = {
   "confirm.unlinkConfirm": "Unlink",
   "confirm.genericTitle": "Continue?",
   "confirm.genericMessage": "Tresorit needs your confirmation to go on.",
-  "confirm.genericConfirm": "Continue"
+  "confirm.genericConfirm": "Continue",
+
+  "activity.syncingNow": "SYNCING NOW",
+  "activity.recent": "RECENT",
+  "activity.nothingSyncing": "Nothing is syncing",
+  "activity.noRecent": "No recent changes in synced tresors",
+  "activity.truncated": "Showing the newest files found so far",
+  "activity.uploading": "uploading",
+  "activity.downloading": "downloading",
+  "activity.transferring": "syncing",
+  "activity.percent": "%1 %",
+  "activity.metaTwo": "%1 · %2",
+  "activity.metaThree": "%1 · %2 · %3",
+  "activity.showInFiles": "Show in folder"
 }
 
 // Fills %1, %2, … (and Qt's %L1) in one pass, so a value that itself
@@ -551,12 +565,25 @@ function compareNames(a, b) {
   return ia < ib ? -1 : ia > ib ? 1 : 0
 }
 
+// A JS array from a list: an array as it is, an array-like (a QML list
+// wrapper, as createObject(…, {tresors: […]}) or a var property of a C++
+// object hands over, where Array.isArray is false) copied into one, and
+// anything else (undefined, a string, a plain object) as [].
+function listOf(value) {
+  if (Array.isArray(value)) return value
+  if (value === null || value === undefined || typeof value === "string") return []
+  if (typeof value !== "object" && typeof value !== "function") return []
+  var n = value.length
+  if (typeof n !== "number" || !(n >= 0) || n !== Math.floor(n)) return []
+  return Array.prototype.slice.call(value)
+}
+
 // {synced: [], available: []}, each sorted by name (case-insensitive, locale
 // order). Pending rows sit in the group they are moving to. A repeated id is
 // dropped (the first row is kept). The input is not changed.
 function tresorGroups(tresors) {
   var groups = { synced: [], available: [] }
-  var rows = Array.isArray(tresors) ? tresors : []
+  var rows = listOf(tresors)
   var seen = {}
   for (var i = 0; i < rows.length; i++) {
     var row = rows[i]
@@ -659,17 +686,118 @@ function rowSwitch(row, running) {
   }
 }
 
+// The folder enabling a tresor syncs to (contracts §9, enableSync() with no
+// path): its remembered folder while that is still there, else the default.
+function rowTargetFolder(row) {
+  var r = row || {}
+  if (text(r.linkedPath) !== "" && r.linkedPathUsable === true) return text(r.linkedPath)
+  return text(r.defaultPath)
+}
+
+// Where the custom folder picker (T43) opens: the folder the tresor syncs
+// to, else its remembered folder while that is still usable, else the sync
+// root, else home. An absolute path ending in one "/", so Zenity opens the
+// folder instead of preselecting it as a name in its parent; "" when none of
+// them is an absolute path.
+function pickerStartFolder(row, syncRoot, home) {
+  var r = row || {}
+  var candidates = []
+  if (r.synced === true) candidates.push(r.syncPath)
+  if (r.linkedPathUsable === true) candidates.push(r.linkedPath)
+  candidates.push(syncRoot, home)
+  for (var i = 0; i < candidates.length; i++) {
+    var path = text(candidates[i]).replace(/\/+$/, "")
+    if (path.charAt(0) === "/") return path + "/"
+  }
+  return ""
+}
+
+// The action strip of an expanded tresor row (T41): action ids in the order
+// shown, only those that apply.
+//   sync     enableSync(id): the remembered or default folder; first, so
+//            syncing an available tresor stays one step away
+//   syncDefault  enableSync(id, defaultPath): when the remembered folder is
+//            somewhere other than the default location
+//   custom   pick a folder, then enableSync(id, path)
+//   open     openTresor(id)          synced, or a remembered folder still there
+//   reveal   showTresorInFiles(id)   same
+//   change   pick a folder, then moveSync(id, path)   canMove
+//   default  useDefaultLocation(id)  synced outside the default location
+//   forget   forgetFolder(id)        canForget
+// Changes that need the daemon are left out while it is stopped, and every
+// change while an action on the row is under way.
+function tresorActions(row, running) {
+  var r = row || {}
+  var out = []
+  var idle = rowPending(r) === ""
+  var canChange = running === true && idle
+  var synced = r.synced === true
+  var usableLinked = !synced && text(r.linkedPath) !== "" && r.linkedPathUsable === true
+  if (!synced && canChange && r.canEnable === true) {
+    var target = rowTargetFolder(r)
+    if (target !== "") out.push("sync")
+    if (text(r.defaultPath) !== "" && target !== text(r.defaultPath)) out.push("syncDefault")
+    out.push("custom")
+  }
+  if (synced || usableLinked) out.push("open", "reveal")
+  if (synced && canChange && r.canMove === true) {
+    out.push("change")
+    if (r.usesDefaultPath === false && text(r.defaultPath) !== "") out.push("default")
+  }
+  if (idle && r.canForget === true) out.push("forget")
+  return out
+}
+
 // ---------------------------------------------------------------------------
 // Confirmations
 
+// ConfirmDialog wraps only at break opportunities (Text.WordWrap), so a long
+// name or path segment without spaces would run out of the card.
+var ZERO_WIDTH_SPACE = String.fromCharCode(0x200B)
+var CONFIRM_NAME_MAX = 60
+var CONFIRM_RUN_MAX = 24
+
+// A name longer than CONFIRM_NAME_MAX code points, cut with an ellipsis.
+function confirmName(name) {
+  var chars = codePoints(name)
+  if (chars.length <= CONFIRM_NAME_MAX) return name
+  return chars.slice(0, CONFIRM_NAME_MAX - 1).join("").replace(/\s+$/, "") + "\u2026"
+}
+
+// Adds invisible break opportunities (U+200B): after every "/", and inside
+// any run of more than CONFIRM_RUN_MAX characters without one. The
+// characters shown stay the same.
+function breakable(value) {
+  var chars = codePoints(value)
+  var out = ""
+  var run = 0
+  for (var i = 0; i < chars.length; i++) {
+    var c = chars[i]
+    var next = i + 1 < chars.length ? chars[i + 1] : ""
+    out += c
+    if (/\s/.test(c) || c === ZERO_WIDTH_SPACE) {
+      run = 0
+    } else if (c === "/") {
+      if (next !== "") out += ZERO_WIDTH_SPACE
+      run = 0
+    } else if (++run >= CONFIRM_RUN_MAX && next !== "" && next !== "/" && !/\s/.test(next)) {
+      out += ZERO_WIDTH_SPACE
+      run = 0
+    }
+  }
+  return out
+}
+
 // Title, message and confirm label for service.pendingConfirmation (contracts
 // §3): {title, message, confirmLabel, destructive}; null without one. Paths
-// are shortened against home when it is given.
+// are shortened against home when it is given, long names cut, and both get
+// break opportunities (breakable()) so they wrap inside the dialog. The path
+// is never cut: it is the folder being confirmed.
 function confirmationText(confirmation, tr, trn, fmt, home) {
   if (!confirmation || typeof confirmation !== "object") return null
   var L = lookups(tr, trn, fmt)
-  var name = text(confirmation.tresorName) || text(confirmation.tresorId)
-  var path = shortPath(text(confirmation.path), home)
+  var name = breakable(confirmName(text(confirmation.tresorName) || text(confirmation.tresorId)))
+  var path = breakable(shortPath(text(confirmation.path), home))
   switch (confirmation.kind) {
   case "merge-folder":
     return {
@@ -716,6 +844,107 @@ function confirmationText(confirmation, tr, trn, fmt, home) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Activity tab (contracts §5)
+
+// Whole literal keys per transfer status; anything else reads "syncing".
+var TRANSFER_STATUS_KEYS = {
+  uploading: "activity.uploading",
+  downloading: "activity.downloading"
+}
+
+// The last path component: active rows carry the path inside the tresor.
+function baseName(path) {
+  var value = text(path).replace(/\/+$/, "")
+  return value.substring(value.lastIndexOf("/") + 1)
+}
+
+// The name a file row shows: the last part of an active row's fileName (a
+// path inside the tresor), a recent row's name (its path's last part when
+// it has none).
+function activityFileName(row, active) {
+  var r = row || {}
+  if (active) return baseName(r.fileName)
+  return text(r.name) !== "" ? text(r.name) : baseName(r.path)
+}
+
+// The local file Service.openFile/showFileInFiles act on, "" when there is
+// none (as Service._filePath): an active row's localPath only while canOpen
+// is true (the file may not be on this device yet), a recent row's path (a
+// file the scan found on disk). Only absolute paths count.
+function activityFilePath(row, active) {
+  var r = row || {}
+  if (active && r.canOpen !== true) return ""
+  var path = text(active ? r.localPath : r.path)
+  return path.charAt(0) === "/" ? path : ""
+}
+
+function activityCanOpen(row, active) {
+  return activityFilePath(row, active) !== ""
+}
+
+// The service shows the same file it opens, so the two go together.
+function activityCanShow(row, active) {
+  return activityCanOpen(row, active)
+}
+
+// 0..1, or -1 when the CLI gave none (null, missing, not a number).
+function activityProgress(row) {
+  var p = row ? row.progress : null
+  if (p === null || p === undefined || p === "" || typeof p === "boolean") return -1
+  var n = Number(p)
+  if (!isFinite(n)) return -1
+  return Math.max(0, Math.min(1, n))
+}
+
+// "a · b" or "a · b · c" from the non-empty parts.
+function joinMeta(L, parts) {
+  var kept = parts.filter(function(part) { return part !== "" })
+  if (kept.length >= 3) return L.t("activity.metaThree", kept.slice(0, 3))
+  if (kept.length === 2) return L.t("activity.metaTwo", kept)
+  return kept.length === 1 ? kept[0] : ""
+}
+
+// "Documents · uploading · 42 %"; the percentage only when the CLI gave one.
+// Floored, so a file never reads 100 % before it's done.
+function activeFileMeta(row, tr, fmt) {
+  var r = row || {}
+  var L = lookups(tr, undefined, fmt)
+  var statusKey = own(TRANSFER_STATUS_KEYS, text(r.status))
+  var status = L.t(statusKey !== undefined ? statusKey : "activity.transferring")
+  var p = activityProgress(r)
+  var percent = p < 0 ? "" : L.t("activity.percent", [formatter(fmt)(Math.floor(p * 100))])
+  return joinMeta(L, [text(r.tresorName), status, percent])
+}
+
+// The folder inside the tresor is cut in the middle past this many
+// characters, so the time at the end of the line stays visible.
+var RECENT_FOLDER_MAX_CHARS = 32
+
+// "Documents · Reports/2026 · 5 min ago". `when` is the already formatted
+// time (Model.relativeTime, or its date marker formatted in QML); a file at
+// the tresor's top level has no folder part.
+function recentFileMeta(row, when, tr) {
+  var r = row || {}
+  var L = lookups(tr)
+  var folder = elidePathMiddle(text(r.folder).replace(/^\/+|\/+$/g, ""), RECENT_FOLDER_MAX_CHARS)
+  return joinMeta(L, [text(r.tresorName), folder, text(when)])
+}
+
+// Cursor ids for the "files" section: an active and a recent file can share
+// a key, and a list could repeat one, so ids are prefixed by list and a
+// repeat gets "#2", "#3", … Missing keys fall back to the row's position.
+function activityIds(rows, prefix) {
+  var seen = {}
+  return (rows || []).map(function(row, index) {
+    var key = row && row.key !== undefined && row.key !== null && String(row.key) !== "" ? String(row.key) : "#" + index
+    var id = prefix + ":" + key
+    var n = (seen[id] || 0) + 1
+    seen[id] = n
+    return n === 1 ? id : id + "#" + n
+  })
+}
+
 if (typeof module !== "undefined") {
   module.exports = {
     plural: plural,
@@ -735,9 +964,23 @@ if (typeof module !== "undefined") {
     heroMeta: heroMeta,
     tooltip: tooltip,
     progressValue: progressValue,
+    listOf: listOf,
     tresorGroups: tresorGroups,
     tresorMeta: tresorMeta,
     rowSwitch: rowSwitch,
-    confirmationText: confirmationText
+    rowTargetFolder: rowTargetFolder,
+    pickerStartFolder: pickerStartFolder,
+    tresorActions: tresorActions,
+    confirmationText: confirmationText,
+    confirmName: confirmName,
+    breakable: breakable,
+    activityFileName: activityFileName,
+    activityFilePath: activityFilePath,
+    activityCanOpen: activityCanOpen,
+    activityCanShow: activityCanShow,
+    activityProgress: activityProgress,
+    activeFileMeta: activeFileMeta,
+    recentFileMeta: recentFileMeta,
+    activityIds: activityIds
   }
 }

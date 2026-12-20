@@ -10,6 +10,17 @@ const ago = (sec) => Model.relativeTime(nowSec - sec, NOW)
 
 assert.equal(ago(0), "Just now")
 assert.equal(ago(59), "Just now")
+// Mid-line ("Documents · just now") it's lowercase, from its own key; the
+// other forms are the same either way.
+{
+  const ts = NOW / 1000 - 30
+  assert.equal(Model.relativeTime(ts, NOW, undefined, undefined, undefined, true), "just now")
+  assert.equal(Model.relativeTime(ts - 300, NOW, undefined, undefined, undefined, true), "5 min ago")
+  const asked = []
+  Model.relativeTime(ts, NOW, undefined, (key, english) => { asked.push(key); return english }, undefined, true)
+  assert.deepEqual(asked, ["time.justNowInline"])
+  assert.equal(require("../../i18n/en.json")["time.justNowInline"], "just now")
+}
 assert.equal(ago(60), "1 min ago")
 assert.equal(ago(5 * 60), "5 min ago")
 assert.equal(ago(59 * 60 + 59), "59 min ago")

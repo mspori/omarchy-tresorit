@@ -256,6 +256,16 @@ const twins = Model.tresorGroups([row("docs", { id: "c" }), row("Docs", { id: "a
 assert.deepEqual(twins.available.map((r) => r.name + "/" + r.id), ["docs/b", "docs/c", "Docs/a"])
 assert.deepEqual(Model.tresorGroups(undefined), { synced: [], available: [] })
 assert.deepEqual(Model.tresorGroups({}), { synced: [], available: [] })
+assert.deepEqual(Model.tresorGroups("Docs"), { synced: [], available: [] })
+// An array-like (a QML list wrapper is one: Array.isArray is false) is read
+// like an array.
+const arrayLike = { length: 2, 0: synced("Docs"), 1: row("Archive") }
+assert.deepEqual(Model.tresorGroups(arrayLike).synced.map((r) => r.name), ["Docs"])
+assert.deepEqual(Model.tresorGroups(arrayLike).available.map((r) => r.name), ["Archive"])
+assert.deepEqual(Model.listOf({ length: -1 }), [])
+assert.deepEqual(Model.listOf({ length: 1.5 }), [])
+assert.deepEqual(Model.listOf(null), [])
+assert.deepEqual(Model.listOf(3), [])
 // A repeated id shows once: the first row wins, wherever it would group.
 const dupes = Model.tresorGroups([
   synced("Docs", { id: "d" }), row("Docs copy", { id: "d" }), row("Other", { id: "o" }),
@@ -347,28 +357,67 @@ assert.equal(sw(row("A"), "yes").enabled, false)
 assert.deepEqual(sw(undefined, true), { visible: false, checked: false, enabled: false, busy: false })
 
 // ---------------------------------------------------------------------------
+// tresorActions
+
+{
+  const acts = Model.tresorActions
+  const linked = { linkedPath: "/home/u/Work/Old", linkedPathUsable: true, usesDefaultPath: false }
+  // Synced at the default location: no "use default".
+  assert.deepEqual(acts(synced("D", { canMove: true }), true), ["open", "reveal", "change"])
+  // Synced to a custom folder.
+  assert.deepEqual(acts(synced("D", { canMove: true, usesDefaultPath: false }), true), ["open", "reveal", "change", "default"])
+  assert.deepEqual(acts(synced("D", { canMove: false, usesDefaultPath: false }), true), ["open", "reveal"], "no move rights")
+  // Available: syncing comes first.
+  assert.deepEqual(acts(row("A"), true), ["sync", "custom"])
+  // Remembered somewhere other than the default: the default is offered too.
+  assert.deepEqual(acts(row("A", Object.assign({ canForget: true }, linked)), true),
+    ["sync", "syncDefault", "custom", "open", "reveal", "forget"])
+  // Remembered at the default location: once is enough.
+  assert.deepEqual(acts(row("A", { linkedPath: row("A").defaultPath, linkedPathUsable: true }), true),
+    ["sync", "custom", "open", "reveal"])
+  // A remembered folder that is gone: nothing to open, still forgettable.
+  assert.deepEqual(acts(row("A", { linkedPath: "/home/u/Gone", linkedPathUsable: false, canForget: true }), true),
+    ["sync", "custom", "forget"])
+  assert.deepEqual(acts(row("A", { canEnable: false }), true), [], "nothing applies")
+  // Paused: no changes that need the daemon; opening and forgetting stay.
+  assert.deepEqual(acts(synced("D", { canMove: true, usesDefaultPath: false }), false), ["open", "reveal"])
+  assert.deepEqual(acts(row("A", Object.assign({ canForget: true }, linked)), false), ["open", "reveal", "forget"])
+  // While an action runs: no changes at all.
+  assert.deepEqual(acts(synced("D", { canMove: true, pending: "moving" }), true), ["open", "reveal"])
+  assert.deepEqual(acts(row("A", { pending: "enabling", canForget: true }), true), [])
+  assert.deepEqual(acts(undefined, true), [])
+  assert.equal(Model.rowTargetFolder(row("A", linked)), "/home/u/Work/Old")
+  assert.equal(Model.rowTargetFolder(row("A", { linkedPath: "/home/u/Gone", linkedPathUsable: false })), row("A").defaultPath)
+  assert.equal(Model.rowTargetFolder(null), "")
+}
+
+// ---------------------------------------------------------------------------
 // confirmationText
 
 const ct = (c) => Model.confirmationText(c, undefined, undefined, undefined, HOME)
+// Names and paths carry invisible break opportunities (U+200B); most checks
+// compare the text without them.
+const ZWSP = "\u200B"
+const plain = (s) => s.split(ZWSP).join("")
 const base = { tresorId: "docs", tresorName: "Documents", path: HOME + "/Tresorit/Documents", entryCount: 0 }
 
 const merge = ct(Object.assign({}, base, { kind: "merge-folder", entryCount: 14 }))
 assert.equal(merge.title, "Sync into a folder that isn't empty?")
-assert.equal(merge.message, "~/Tresorit/Documents already contains 14 items. They stay there and will be uploaded to Documents.")
-assert.equal(merge.confirmLabel, "Sync and upload")
+assert.equal(plain(merge.message), "~/Tresorit/Documents already contains 14 items. They stay there and will be uploaded to Documents.")
+assert.equal(merge.confirmLabel, "Sync here")
 assert.equal(merge.destructive, false)
-assert.equal(ct(Object.assign({}, base, { kind: "merge-folder", entryCount: 1 })).message,
+assert.equal(plain(ct(Object.assign({}, base, { kind: "merge-folder", entryCount: 1 })).message),
   "~/Tresorit/Documents already contains 1 item. It stays there and will be uploaded to Documents.")
 
 const move = ct(Object.assign({}, base, { kind: "move-folder", path: HOME + "/Work/Docs" }))
 assert.equal(move.title, "Move the sync folder?")
-assert.equal(move.message, "Documents will sync to ~/Work/Docs from now on. The old folder stays on disk with its files.")
+assert.equal(plain(move.message), "Documents will sync to ~/Work/Docs from now on. The old folder stays on disk with its files.")
 assert.equal(move.confirmLabel, "Move")
 assert.equal(move.destructive, false)
 
 const forget = ct(Object.assign({}, base, { kind: "forget-folder", path: HOME + "/Old" }))
-assert.equal(forget.title, "Forget the last folder?")
-assert.equal(forget.message, "Tresorit will no longer remember ~/Old as the folder for Documents. No files are deleted.")
+assert.equal(forget.title, "Forget this tresor's folder?")
+assert.equal(plain(forget.message), "Tresorit will no longer remember ~/Old as the folder for Documents. No files are deleted.")
 assert.ok(!/plugin/i.test(forget.message))
 assert.ok(/No files are deleted/.test(forget.message))
 assert.equal(forget.confirmLabel, "Forget")
@@ -393,10 +442,10 @@ assert.deepEqual(ct({ kind: "something-new" }), {
 assert.equal(ct(null), null)
 assert.equal(ct(undefined), null)
 // Without home the path stays absolute; without a name the id stands in.
-assert.equal(Model.confirmationText({ kind: "move-folder", tresorId: "t1", path: "/home/u/X" }).message,
+assert.equal(plain(Model.confirmationText({ kind: "move-folder", tresorId: "t1", path: "/home/u/X" }).message),
   "t1 will sync to /home/u/X from now on. The old folder stays on disk with its files.")
 // Markup and placeholders in names and paths pass through untouched.
-assert.equal(ct({ kind: "forget-folder", tresorName: "<b>%2</b>", path: "/p/$&%1" }).message,
+assert.equal(plain(ct({ kind: "forget-folder", tresorName: "<b>%2</b>", path: "/p/$&%1" }).message),
   "Tresorit will no longer remember /p/$&%1 as the folder for <b>%2</b>. No files are deleted.")
 // Lookups: the plural entry gets the count, everything else t().
 {
@@ -404,7 +453,7 @@ assert.equal(ct({ kind: "forget-folder", tresorName: "<b>%2</b>", path: "/p/$&%1
   Model.confirmationText(Object.assign({}, base, { kind: "merge-folder", entryCount: 3 }), r.tr, r.trn, r.fmt, HOME)
   assert.deepEqual(r.calls, [["t", "confirm.mergeTitle"], ["tn", "confirm.mergeMessage", 3], ["t", "confirm.mergeConfirm"]])
   const tn = () => "%3: %1 Einträge in %2"
-  assert.equal(Model.confirmationText(Object.assign({}, base, { kind: "merge-folder", entryCount: 3 }), undefined, tn, (v) => "drei", HOME).message,
+  assert.equal(plain(Model.confirmationText(Object.assign({}, base, { kind: "merge-folder", entryCount: 3 }), undefined, tn, (v) => "drei", HOME).message),
     "Documents: drei Einträge in ~/Tresorit/Documents")
 }
 {
@@ -414,6 +463,114 @@ assert.equal(ct({ kind: "forget-folder", tresorName: "<b>%2</b>", path: "/p/$&%1
     Model.confirmationText(Object.assign({}, base, { kind }), r.tr, r.trn, r.fmt)
   }
   for (const c of r.calls) assert.equal(typeof en[c[1]], c[0] === "t" ? "string" : "object", c.join(" "))
+}
+
+// Break opportunities: after each "/" (not a trailing one) and inside long
+// runs; the characters shown stay the same.
+assert.ok(move.message.indexOf(" to ~/" + ZWSP + "Work/" + ZWSP + "Docs from") >= 0, move.message)
+assert.equal(Model.breakable("/a/b/"), "/" + ZWSP + "a/" + ZWSP + "b/")
+assert.equal(Model.breakable("short name"), "short name")
+assert.equal(Model.breakable(""), "")
+{
+  const run = "x".repeat(60)
+  const broken = Model.breakable(run)
+  assert.equal(plain(broken), run)
+  for (const piece of broken.split(ZWSP)) assert.ok(piece.length <= 24, piece)
+  // No break added right before a space or a slash, or at the end.
+  assert.equal(Model.breakable("y".repeat(24) + " z"), "y".repeat(24) + " z")
+  assert.equal(Model.breakable("y".repeat(24) + "/z"), "y".repeat(24) + "/" + ZWSP + "z")
+  assert.equal(Model.breakable("y".repeat(24)), "y".repeat(24))
+  // A surrogate pair is never split.
+  const emoji = "\u{1F600}".repeat(30)
+  assert.equal(plain(Model.breakable(emoji)), emoji)
+  assert.ok(Model.breakable(emoji).split(ZWSP).every((p) => !/^[\uDC00-\uDFFF]/.test(p)))
+}
+// Names over 60 code points are cut with an ellipsis; paths never.
+{
+  const long = "N".repeat(80)
+  assert.equal(Model.confirmName(long), "N".repeat(59) + "\u2026")
+  assert.equal(Model.confirmName("N".repeat(60)), "N".repeat(60))
+  assert.equal(Model.confirmName("a ".repeat(40)), ("a ".repeat(30)).trimEnd().slice(0, 59).trimEnd() + "\u2026")
+  const longPath = HOME + "/" + "P".repeat(100)
+  const m = ct({ kind: "forget-folder", tresorName: long, path: longPath })
+  assert.ok(plain(m.message).indexOf("~/" + "P".repeat(100)) >= 0, "path kept whole")
+  assert.ok(plain(m.message).indexOf("N".repeat(59) + "\u2026.") >= 0, "name cut")
+  assert.ok(m.message.split(/[\s\u200B]/).every((w) => w.length <= 25), "every unbroken piece is short")
+}
+
+// ---------------------------------------------------------------------------
+// Activity tab rows (contracts §5)
+
+{
+  const up = { key: "k", tresorName: "Documents", fileName: "Reports/2026/q4.pdf", status: "uploading",
+    progress: 0.429, localPath: "/home/u/Tresorit/Documents/Reports/2026/q4.pdf", canOpen: true }
+  assert.equal(Model.activityFileName(up, true), "q4.pdf", "active fileName is a path inside the tresor")
+  assert.equal(Model.activeFileMeta(up), "Documents · uploading · 42 %")
+  assert.equal(Model.activeFileMeta(Object.assign({}, up, { progress: 0.999 })), "Documents · uploading · 99 %", "floored")
+  assert.equal(Model.activeFileMeta(Object.assign({}, up, { status: "downloading", progress: null })), "Documents · downloading")
+  assert.equal(Model.activeFileMeta(Object.assign({}, up, { status: "indexing", progress: 1 })), "Documents · syncing · 100 %")
+  assert.equal(Model.activeFileMeta(Object.assign({}, up, { status: "constructor" })), "Documents · syncing · 42 %")
+  assert.equal(Model.activeFileMeta(Object.assign({}, up, { tresorName: "" })), "uploading · 42 %")
+  assert.equal(Model.activityCanOpen(up, true), true)
+  assert.equal(Model.activityCanOpen(Object.assign({}, up, { canOpen: false }), true), false)
+  assert.equal(Model.activityCanOpen(Object.assign({}, up, { localPath: "" }), true), false, "nothing to open")
+  // Show acts on the same file as open (Service._filePath): canOpen true and
+  // an absolute path.
+  assert.equal(Model.activityCanShow(up, true), true)
+  assert.equal(Model.activityCanShow(Object.assign({}, up, { canOpen: false }), true), false)
+  assert.equal(Model.activityCanShow(Object.assign({}, up, { canOpen: "true" }), true), false)
+  assert.equal(Model.activityCanShow(Object.assign({}, up, { localPath: "" }), true), false)
+  assert.equal(Model.activityCanOpen(Object.assign({}, up, { localPath: "Reports/q4.pdf" }), true), false, "relative path")
+  assert.equal(Model.activityFilePath(Object.assign({}, up, { canOpen: false }), true), "")
+
+  for (const [p, expected] of [[0.5, 0.5], [null, -1], [undefined, -1], ["", -1], ["x", -1], [true, -1], [-1, 0], [2, 1], ["0.25", 0.25]]) {
+    assert.equal(Model.activityProgress({ progress: p }), expected, "progress " + String(p))
+  }
+  assert.equal(Model.activityProgress(null), -1)
+
+  // Every key is a plain string entry; the count goes through fmt.
+  const r = recorder()
+  Model.activeFileMeta(up, r.tr, r.fmt)
+  for (const c of r.calls) assert.equal(typeof en[c[1]], "string", c.join(" "))
+  assert.deepEqual(r.calls.map((c) => c[1]), ["activity.uploading", "activity.percent", "activity.metaThree"])
+  assert.equal(Model.activeFileMeta(up, (key, english) => english, (v) => "<" + v + ">"), "Documents · uploading · <42> %")
+}
+{
+  const file = { key: "k", tresorName: "Documents", name: "report.pdf", folder: "Reports/2026",
+    path: "/home/u/Tresorit/Documents/Reports/2026/report.pdf", modifiedTs: 1, sizeBytes: 1 }
+  assert.equal(Model.activityFileName(file, false), "report.pdf")
+  assert.equal(Model.activityFileName({ name: "<b>x</b>.txt" }, false), "<b>x</b>.txt", "a name is shown as it is")
+  assert.equal(Model.activityFileName({ path: "/a/b/c.txt" }, false), "c.txt")
+  assert.equal(Model.recentFileMeta(file, "5 min ago"), "Documents · Reports/2026 · 5 min ago")
+  assert.equal(Model.recentFileMeta(Object.assign({}, file, { folder: "" }), "5 min ago"), "Documents · 5 min ago")
+  assert.equal(Model.recentFileMeta(Object.assign({}, file, { folder: "/" }), "5 min ago"), "Documents · 5 min ago")
+  const long = Model.recentFileMeta(Object.assign({}, file, { folder: "a/".repeat(40) + "end" }), "now")
+  assert.ok(long.endsWith("/end · now") && long.includes("…"), long)
+  assert.equal(Model.activityCanOpen(file, false), true)
+  assert.equal(Model.activityCanOpen(Object.assign({}, file, { path: "" }), false), false)
+  assert.equal(Model.activityCanOpen(Object.assign({}, file, { path: "Reports/report.pdf" }), false), false, "relative path")
+  assert.equal(Model.activityCanShow(file, false), true)
+  assert.equal(Model.activityCanShow(Object.assign({}, file, { path: "" }), false), false)
+  assert.equal(Model.recentFileMeta(null, ""), "")
+}
+{
+  assert.deepEqual(Model.activityIds([{ key: "a" }, { key: "b" }, { key: "a" }, {}, null], "active"),
+    ["active:a", "active:b", "active:a#2", "active:#3", "active:#4"])
+  assert.deepEqual(Model.activityIds([{ key: "a" }], "recent"), ["recent:a"])
+  assert.deepEqual(Model.activityIds(undefined, "recent"), [])
+}
+
+{
+  const synced = { synced: true, syncPath: "/home/u/Work/Docs/", linkedPath: "/home/u/Old", linkedPathUsable: true }
+  assert.equal(Model.pickerStartFolder(synced, "/home/u/Tresorit", "/home/u"), "/home/u/Work/Docs/")
+  const remembered = { synced: false, syncPath: "", linkedPath: "/home/u/Old//", linkedPathUsable: true }
+  assert.equal(Model.pickerStartFolder(remembered, "/home/u/Tresorit", "/home/u"), "/home/u/Old/")
+  const gone = Object.assign({}, remembered, { linkedPathUsable: false })
+  assert.equal(Model.pickerStartFolder(gone, "/home/u/Tresorit", "/home/u"), "/home/u/Tresorit/")
+  assert.equal(Model.pickerStartFolder({ synced: true, syncPath: "" }, "", "/home/u"), "/home/u/")
+  assert.equal(Model.pickerStartFolder(null, "relative/root", "/home/u"), "/home/u/", "a relative root is skipped")
+  assert.equal(Model.pickerStartFolder({}, "/", ""), "", "/ alone is never a start folder")
+  assert.equal(Model.pickerStartFolder(undefined, undefined, undefined), "")
 }
 
 console.log("test_model_display: ok")

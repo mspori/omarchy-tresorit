@@ -41,7 +41,8 @@ TestCase {
     Assert.equal(Model.tresorMeta(rows[2], "/home/u", strings.t, strings.tn, f).text, "Not on this device")
     var c = Model.confirmationText({ kind: "merge-folder", tresorName: "Docs", path: "/home/u/D", entryCount: 2 },
       strings.t, strings.tn, f, "/home/u")
-    Assert.equal(c.message, "~/D already contains 2 items. They stay there and will be uploaded to Docs.")
+    // Names and paths carry invisible break opportunities (U+200B).
+    Assert.equal(c.message.split(String.fromCharCode(0x200B)).join(""), "~/D already contains 2 items. They stay there and will be uploaded to Docs.")
     Assert.ok(Model.confirmationText({ kind: "unlink-device" }, strings.t, strings.tn, f).destructive)
   }
 }

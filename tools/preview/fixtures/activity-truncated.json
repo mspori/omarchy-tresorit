@@ -1,0 +1,197 @@
+{
+  "phase": "idle",
+  "installed": true,
+  "running": true,
+  "authenticated": true,
+  "account": "user@example.com",
+  "restrictionState": "",
+  "syncRoot": "/home/u/Tresorit",
+  "tresors": [
+    {
+      "id": "Documents",
+      "name": "Documents",
+      "rawName": "Documents",
+      "owner": "user@example.com",
+      "synced": true,
+      "syncPath": "/home/u/Tresorit/Documents",
+      "linkedPath": "/home/u/Tresorit/Documents",
+      "linkedPathUsable": true,
+      "defaultPath": "/home/u/Tresorit/Documents",
+      "usesDefaultPath": true,
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      },
+      "canEnable": false,
+      "canDisable": true,
+      "canMove": true,
+      "canForget": false,
+      "pending": ""
+    },
+    {
+      "id": "Photos",
+      "name": "Photos",
+      "rawName": "Photos",
+      "owner": "user@example.com",
+      "synced": true,
+      "syncPath": "/home/u/Tresorit/Photos",
+      "linkedPath": "/home/u/Tresorit/Photos",
+      "linkedPathUsable": true,
+      "defaultPath": "/home/u/Tresorit/Photos",
+      "usesDefaultPath": true,
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      },
+      "canEnable": false,
+      "canDisable": true,
+      "canMove": true,
+      "canForget": false,
+      "pending": ""
+    },
+    {
+      "id": "Projects",
+      "name": "Projects",
+      "rawName": "Projects",
+      "owner": "user@example.com",
+      "synced": true,
+      "syncPath": "/home/u/Tresorit/Projects",
+      "linkedPath": "/home/u/Tresorit/Projects",
+      "linkedPathUsable": true,
+      "defaultPath": "/home/u/Tresorit/Projects",
+      "usesDefaultPath": true,
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      },
+      "canEnable": false,
+      "canDisable": true,
+      "canMove": true,
+      "canForget": false,
+      "pending": ""
+    },
+    {
+      "id": "Archive",
+      "name": "Archive",
+      "rawName": "Archive",
+      "owner": "user@example.com",
+      "synced": false,
+      "syncPath": "",
+      "linkedPath": "",
+      "linkedPathUsable": false,
+      "defaultPath": "/home/u/Tresorit/Archive",
+      "usesDefaultPath": false,
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      },
+      "canEnable": true,
+      "canDisable": false,
+      "canMove": false,
+      "canForget": false,
+      "pending": ""
+    },
+    {
+      "id": "Finance",
+      "name": "Finance",
+      "rawName": "Finance",
+      "owner": "owner1@example.com",
+      "synced": false,
+      "syncPath": "",
+      "linkedPath": "",
+      "linkedPathUsable": false,
+      "defaultPath": "/home/u/Tresorit/Finance",
+      "usesDefaultPath": false,
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      },
+      "canEnable": true,
+      "canDisable": false,
+      "canMove": false,
+      "canForget": false,
+      "pending": ""
+    }
+  ],
+  "totals": {
+    "filesLeft": 0,
+    "errors": 0,
+    "syncedCount": 3,
+    "tresorCount": 5
+  },
+  "progress": -1,
+  "activeFiles": [],
+  "recentFiles": [
+    {
+      "key": "a39056d115e9934e252e2048ca27f18ea50bf58ec3e36c683a8193469ed6bd9c",
+      "tresorId": "Documents",
+      "tresorName": "Documents",
+      "name": "report-q4.pdf",
+      "folder": "Reports/2026",
+      "path": "/home/u/Tresorit/Documents/Reports/2026/report-q4.pdf",
+      "modifiedTs": 1766149960,
+      "sizeBytes": 482113
+    },
+    {
+      "key": "48493e9a092db5d233432eee352287baeced2bb217dc53816ac9ab8c65df1712",
+      "tresorId": "Photos",
+      "tresorName": "Photos",
+      "name": "IMG_2040.jpg",
+      "folder": "",
+      "path": "/home/u/Tresorit/Photos/IMG_2040.jpg",
+      "modifiedTs": 1766149400,
+      "sizeBytes": 3302114
+    },
+    {
+      "key": "84bfd4522e0ac6b1d25b32f2ca1b3e27ad2b304f877cae8ce98d70870b7b1474",
+      "tresorId": "Projects",
+      "tresorName": "Projects",
+      "name": "plan.md",
+      "folder": "Roadmap",
+      "path": "/home/u/Tresorit/Projects/Roadmap/plan.md",
+      "modifiedTs": 1766146000,
+      "sizeBytes": 2210
+    },
+    {
+      "key": "4838e90ac9af5d4cb2e9075c39218edacc0f1f8658e1d3898f0e150eac971fa9",
+      "tresorId": "Documents",
+      "tresorName": "Documents",
+      "name": "notes.txt",
+      "folder": "",
+      "path": "/home/u/Tresorit/Documents/notes.txt",
+      "modifiedTs": 1766060000,
+      "sizeBytes": 512
+    },
+    {
+      "key": "5c6b3dfb9b684120e0c2b5a80329d37723ab9932e48bcd27cb70a9a2719315d6",
+      "tresorId": "Projects",
+      "tresorName": "Projects",
+      "name": "logo.svg",
+      "folder": "Brand/Assets",
+      "path": "/home/u/Tresorit/Projects/Brand/Assets/logo.svg",
+      "modifiedTs": 1765750000,
+      "sizeBytes": 18200
+    }
+  ],
+  "drive": {
+    "mounted": false,
+    "path": "",
+    "pending": false
+  },
+  "busy": false,
+  "refreshing": false,
+  "lastError": null,
+  "notice": null,
+  "pendingConfirmation": null,
+  "recentTruncated": true,
+  "_comment": "activity tab: nothing syncing, recent scan stopped at its limit (recentTruncated)",
+  "activityVisible": true,
+  "ui": {
+    "tab": "activity"
+  }
+}

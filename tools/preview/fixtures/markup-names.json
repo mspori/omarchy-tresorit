@@ -3,7 +3,7 @@
   "installed": true,
   "running": true,
   "authenticated": true,
-  "account": "user@example.com",
+  "account": "<b>user</b>@example.com",
   "restrictionState": "",
   "syncRoot": "/home/u/Tresorit",
   "tresors": [

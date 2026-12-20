@@ -2,8 +2,3 @@
 # literals in the code. One key or prefix wildcard (`prefix.*`) per line;
 # `#` starts a comment. Keep this list short: a literal key in the code is
 # always better, because the lint then checks it.
-
-# Seeded by T6 before any UI code exists. Delete each line once the code
-# uses the key as a literal (the lint warns when that happens).
-tabs.tresors
-tabs.activity

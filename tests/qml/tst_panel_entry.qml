@@ -28,10 +28,10 @@ TestCase {
   }
 
   // Syncing two files in Documents; Photos available. Actions succeed.
-  function helper(log) {
+  function helper(log, status) {
     return ["python3", "-I", repo + "/tests/qml/fake-helper.py",
       "--fixture", fixture("envelope-done.json"),
-      "--map", "status=" + fixture("syncing-2.json"),
+      "--map", "status=" + fixture(status || "syncing-2.json"),
       "--map", "activity=" + fixture("activity-2.json"),
       "--map", "recent=" + fixture("recent.json"),
       "--log", log || tmp + "/panel-helper.log"]
@@ -57,11 +57,11 @@ TestCase {
     return Qt.createComponent("file://" + copy)
   }
 
-  function make(log) {
+  function make(log, status) {
     var pc = panelComponent()
     Assert.equal(pc.status, Component.Ready, pc.errorString())
     panel = pc.createObject(root, {
-      helperCommand: helper(log),
+      helperCommand: helper(log, status),
       launcher: function(argv) { root.launches = root.launches.concat([argv]) }
     })
     Assert.ok(panel, "Panel created")
@@ -172,6 +172,49 @@ TestCase {
       var row = p.service.tresors.filter(function(t) { return t.id === "Photos" })[0]
       Assert.equal(row.pending, "enabling")
       done()
+    })
+  }
+
+  // T63: a tresor Tresorit refused on this device is in no list, and IPC
+  // says why instead of "invalid-target".
+  function test_ipc_hidden_tresor(done) {
+    var p = make(undefined, "idle-hidden.json")
+    waitFor(function() { return p.service.hasSnapshot }, done, function() {
+      Assert.equal(p.ipcSync("Root Tresor", true), "cant-sync")
+      Assert.equal(p.ipcHandler.startSync("Root Tresor"), "cant-sync")
+      Assert.equal(p.ipcSync("Root Tresor", false), "invalid-target")
+      Assert.equal(p.ipcSync("Nope", true), "invalid-target")
+      var json = JSON.parse(p.statusJson())
+      Assert.deepEqual(json.tresors.map(function(t) { return t.id }), ["Documents", "Photos"])
+      Assert.equal(json.totals.tresorCount, 2)
+      Assert.equal(p.statusJson().indexOf("Root Tresor"), -1, "not in statusJson")
+      done()
+    })
+  }
+
+  // T63: the way back. Runs `unhide` for the account, refreshes, and
+  // answers how many tresors come back to the list.
+  function test_ipc_show_hidden_tresors(done) {
+    var log = tmp + "/panel-unhide-" + Date.now() + ".log"
+    var p = make(log, "idle-hidden.json")
+    function idle() { return p.service.hasSnapshot && !p.service.refreshing && !p.service.busy }
+    waitFor(idle, done, function() {
+      Assert.equal(p.ipcHandler.showHiddenTresors(), "1")
+      waitFor(function() { return idle() }, done, function() {
+        readLog(log, done, function(runs) {
+          var at = -1
+          for (var i = 0; i < runs.length; i++) if (runs[i].indexOf("unhide") >= 0) at = i
+          Assert.ok(at >= 0, "unhide ran: " + JSON.stringify(runs))
+          var run = runs[at]
+          var key = "0000000000000000000000000000000000000000000000000000000000000000"
+          Assert.equal(run[run.indexOf("unhide") + 1], "--account-key")
+          Assert.equal(run[run.indexOf("unhide") + 2], key)
+          Assert.equal(run.indexOf("--"), -1, "no id: every mark")
+          Assert.ok(at + 1 < runs.length && runs[at + 1].indexOf("status") >= 0,
+                    "a snapshot right after: " + JSON.stringify(runs))
+          done()
+        })
+      })
     })
   }
 

@@ -130,6 +130,7 @@ modules.
 | `logout` | `[--confirmed]` | Sign out (`tresorit-cli logout`) |
 | `unlink` | `--account-key K [--confirmed]` | `tresorit-cli logout --unlink`; synced files stay |
 | `login` | `[--method email\|sso]` | Interactive, run inside a terminal |
+| `unhide` | `[--account-key K] [-- <id>]` | List tresors again that `sync-enable` hid after `CLICantSyncTresor` (all, or one id; §4) |
 
 `--wipe` is never exposed. `--sync-root` defaults to `~/Tresorit`.
 
@@ -224,10 +225,49 @@ common path to one click.
   ],
   "totals": {"filesLeft": 0, "errors": 0, "syncedCount": 1, "tresorCount": 1},
   "activeFiles": [],
+  "hiddenCount": 0,
+  "hiddenTresorIds": [],
   "error": null
 }
 ```
 
+- Tresors Tresorit can't sync on this device are left out (T63). For some
+  tresors `tresorit-cli sync --start` answers `CLICantSyncTresor` whatever
+  the folder (seen live: a fresh default folder and a fresh empty custom
+  folder were both refused, while other tresors synced fine). The `tresors`
+  list shows such a tresor exactly like any other (the same three columns:
+  name, path, owner), so the plugin can't know in advance: it learns it from
+  a refusal. But the same code also covers folder problems (the CLI's own
+  text: "A tresor is already synced to the given path, the path is invalid
+  or you do not have access to it"), so only one case counts as being about
+  the tresor: `sync-enable` went to the tresor's **default** folder (no
+  `--path`, no remembered folder used) and that folder was empty or created
+  by this call. Then `sync-enable` marks the tresor in the state file (§8),
+  drops its remembered folder, removes the default folder it created if
+  still empty (`rmdir` only) and fails with `plugin.tresorHidden` ("Tresorit
+  can't sync this tresor on this device. It is hidden from the list.").
+  Every other `CLICantSyncTresor` (a folder the user picked, a remembered
+  folder, a non-empty default folder) is the plain folder error ("Tresorit
+  can't sync this tresor to that folder. Choose a different folder."), with
+  the previous remembered folder restored and nothing marked. Because a
+  usable remembered folder is tried before the default one, a tresor with a
+  remembered folder is never hidden by this rule.
+- From the next snapshot on, a marked tresor is in neither `tresors` nor
+  `totals`, so the panel, `statusJson` and IPC never offer it; IPC
+  `startSync` answers `cant-sync` for it, which is what `hiddenTresorIds` is
+  for. `hiddenCount` is for debugging and never shown. Ids compare
+  casefolded. The mark goes when the tresor shows as synced, when a
+  complete, non-empty, finished tresor list lacks it (the same guard as
+  pruning `syncPaths`), when another account signs in, when a later
+  `sync-enable` for it succeeds, and after 30 days, so a Tresorit update
+  that lifts the limit gets a new try.
+- The way back by hand: `helper.py unhide [--account-key K] [-- <id>]`
+  forgets the marks of the signed-in account (all of them, or the one id)
+  and returns `done` with `{"count": n, "tresorIds": [...]}`; it changes
+  nothing in Tresorit. From a terminal: `omarchy-shell mspori.tresorit
+  showHiddenTresors` runs it for all marks, refreshes, and returns how many tresors come back
+  to the list (`"0"`, `"1"`, …), or `not-installed`, `daemon-stopped`,
+  `signed-out`, `busy`. The panel has no control for it.
 - `phase` precedence (first match wins): `notInstalled` → `unavailable` (CLI
   failed or output unparseable) → `stopped` → `signedOut` → `restricted`
   (restriction state not empty/Normal) → `error` (totals.errors > 0) →
@@ -376,8 +416,12 @@ v1's `fileHistoryLimit` is dropped and ignored if present.
 ```json
 {"version": 3, "accounts": {"<accountKey>": {"syncPaths": {"<tresorId>": "/abs/path"}, "tresorCache": {"rows": [], "savedAt": "…Z"},
   "syncedFiles": [{"tresorId": "", "path": "/abs/path/file", "direction": "download", "syncedTs": 1766150100}],
-  "watchedFiles": {"seenTs": 1766150000, "files": [{"tresorId": "", "fileName": "a/b.pdf", "direction": "upload"}]}}}}
+  "watchedFiles": {"seenTs": 1766150000, "files": [{"tresorId": "", "fileName": "a/b.pdf", "direction": "upload"}]},
+  "unsyncable": {"<tresorId>": 1766150000}}}}
 ```
+`unsyncable` (T63): `{"<tresorId>": <unix time of the refusal>}`, at most 50
+(newest win), expires after 30 days; the tresors §4 hides. Only the signed-in
+account keeps it.
 `syncedFiles` (newest first, one per path, at most 50) and `watchedFiles` (at
 most 200; `seenTs` moves at most every 30 s for an unchanged list, so a 2 s
 poll doesn't rewrite the file) are the sync history behind RECENT (§5). Both

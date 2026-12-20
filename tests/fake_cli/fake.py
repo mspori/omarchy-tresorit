@@ -246,6 +246,23 @@ class FakeCli:
             rule["times"] = times
         self._add_rule("failures", key, rule)
 
+    def cant_sync(self, query: str, refused: bool = True) -> None:
+        """Make `sync --start` of one tresor fail with `CLICantSyncTresor` (or stop that).
+
+        Like the real CLI with a tresor it won't sync on this device (T63):
+        refused for every folder, nothing changed. `query` is the id (or the
+        name, when the row has no id). Stays on until switched off.
+        """
+        with self.edit() as data:
+            for row in data.get("tresors", []):
+                if str(row.get("id") or row.get("name")) == query:
+                    if refused:
+                        row["cantSync"] = True
+                    else:
+                        row.pop("cantSync", None)
+                    return
+        raise KeyError(query)
+
     def delay(
         self, key: RuleKey, seconds: float, after: bool = False, ignore_term: bool = False
     ) -> None:

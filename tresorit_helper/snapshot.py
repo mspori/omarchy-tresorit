@@ -30,6 +30,14 @@ the snapshot says `tresorsLoading: true`, remembered folders aren't pruned
 and the shorter list doesn't replace the cache; the panel polls again soon.
 `daemonProcess` is whether this user's tresorit-daemon runs (null: unknown).
 
+Tresors Tresorit refused to sync on this device (`CLICantSyncTresor` from
+`sync-enable`, T63) are marked in the state file and left out of `tresors`
+and `totals`, so no consumer offers them; `hiddenCount` says how many were
+left out (for debugging, not shown) and `hiddenTresorIds` which, so IPC can
+refuse them honestly. A mark goes when the tresor shows as
+synced, when a complete, non-empty, finished list lacks it, when another
+account signs in, and after 30 days (state.UNSYNCABLE_MAX_AGE_SECONDS).
+
 `activity` and `recent` (T19) live in `activity.py` and reuse `match_transfers`.
 """
 
@@ -217,6 +225,8 @@ def _base_snapshot(ctx: Context | None) -> dict[str, Any]:
         "activeFiles": [],
         "daemonProcess": None,
         "tresorsLoading": False,
+        "hiddenCount": 0,
+        "hiddenTresorIds": [],
         "error": None,
     }
 
@@ -248,6 +258,8 @@ class _StateView:
     """Remembered folders after this run's updates (what `linkedPath` shows)."""
     persisted: dict[str, str] = field(default_factory=dict)
     """Remembered folders known to be on disk (what canDisable/canMove trust)."""
+    unsyncable: set[str] = field(default_factory=set)
+    """Casefolded ids of tresors Tresorit refused to sync on this device (hidden, T63)."""
     error: PluginError | None = None
 
 
@@ -285,6 +297,17 @@ def _sync_state(
                 # exists) loses its files. Same guard and id rule as above.
                 synced_ids = {row.id.casefold() for row in rows if row.synced}
                 store.forget_recent_tresors(account, lambda tresor_id: tresor_id.casefold() in synced_ids)
+            # Unsyncable marks (T63): a synced tresor proves the mark wrong; a
+            # complete list without the tresor makes it useless (same guard
+            # as above); expired marks go in keep_unsyncable itself.
+            synced_now = {row.id.casefold() for row in rows if row.synced}
+            listed = {row.id.casefold() for row in rows}
+            store.keep_unsyncable(
+                account,
+                lambda tresor_id: tresor_id.casefold() not in synced_now
+                and (not prune or tresor_id.casefold() in listed),
+            )
+            store.keep_unsyncable_only_for(account)
             for row in rows:
                 if row.synced and row.id.casefold() not in ambiguous and os.path.isabs(row.sync_path):
                     paths[row.id] = row.sync_path
@@ -302,6 +325,7 @@ def _sync_state(
             store.keep_recent_only_for(account)
             view.remembered = store.sync_paths(account)
             view.persisted = dict(view.remembered)
+            view.unsyncable = {key.casefold() for key in store.unsyncable(account)}
             try:
                 store.save()
             except state.StateUnavailable as error:
@@ -315,6 +339,15 @@ def _sync_state(
 
 
 # --- assembling ------------------------------------------------------------------
+
+
+def _hidden(row: TresorRow, view: _StateView, ambiguous: set[str]) -> bool:
+    """A tresor Tresorit refused to sync here (T63); never a synced or ambiguous one.
+
+    Ids compare casefolded, like the prune of the marks in `_sync_state`.
+    """
+    key = row.id.casefold()
+    return not row.synced and key not in ambiguous and key in view.unsyncable
 
 
 def _defaults(rows: Sequence[TresorRow], sync_root: Path, remembered: Mapping[str, str]) -> dict[str, str]:
@@ -470,7 +503,11 @@ def build_status(ctx: Context) -> protocol.Envelope:
             folders=folders,
         )
         for row, transfer in zip(rows, matched)
+        if not _hidden(row, view, ambiguous)
     ]
+    hidden = [row.id for row in rows if _hidden(row, view, ambiguous)]
+    snapshot["hiddenCount"] = len(hidden)
+    snapshot["hiddenTresorIds"] = hidden
     synced = [row for row in tresors if row["synced"]]
     snapshot["tresors"] = tresors
     snapshot["totals"] = {

@@ -1,0 +1,13 @@
+{
+  "schema": 3,
+  "ok": false,
+  "result": "failed",
+  "error": {
+    "code": "plugin.tresorHidden",
+    "messageKey": "error.plugin.tresorHidden",
+    "message": "Tresorit can't sync this tresor on this device. It is hidden from the list.",
+    "detail": "CLICantSyncTresor"
+  },
+  "confirmation": null,
+  "data": {}
+}

@@ -455,10 +455,10 @@ class EnableCliOutcomes(SyncCase):
         old = self.folder("Old")
         new = self.folder("New")
         self.seed({"Shared Projects": str(old)})
-        self.fake.fail("sync --start *", "CLICantSyncTresor")
+        self.fake.fail("sync --start *", "CLIForbiddenByPolicy")
         payload, code = self.enable("Shared Projects", f"--path={new}")
-        self.assert_failed(payload, code, "CLICantSyncTresor")
-        self.assertEqual(payload["error"]["messageKey"], "error.cli.cantSyncTresor")
+        self.assert_failed(payload, code, "CLIForbiddenByPolicy")
+        self.assertEqual(payload["error"]["messageKey"], "error.cli.forbiddenByPolicy")
         self.assertEqual(self.remembered(), {"Shared Projects": str(old)})
         self.assertIsNone(self.synced_path("Shared Projects"))
         self.assertTrue(new.is_dir())  # a folder the user picked is never removed

@@ -34,6 +34,19 @@ Order of work in `sync-enable`, so a refusal changes nothing:
    previous remembered value and removes a default folder this run created,
    if it is still empty.
 
+`CLICantSyncTresor` is about the folder or about the tresor; the CLI's own
+text names the path. Only one case says it is the tresor (T63: Tresorit
+refused a fresh default folder and a fresh empty folder alike): the
+attempt went to the tresor's default folder (no `--path`, no remembered
+folder used) and that folder was empty (or created by this call). Then the
+remembered folder is dropped, the tresor is marked unsyncable in the state
+file, so the snapshot hides it, and the result is `plugin.tresorHidden`.
+Any other `CLICantSyncTresor` (a picked or remembered folder, a non-empty
+default folder) is the plain error with the previous remembered folder
+restored, like any CLI error. A tresor with a usable remembered folder is
+therefore never hidden. A success clears the mark; `unhide` (below) clears
+marks by hand.
+
 `sync-disable` keeps v1's rule: it only stops a sync whose current folder is
 the one the plugin remembers, so the folder can't be lost.
 """
@@ -68,13 +81,16 @@ __all__ = [
     "find_tresor",
     "forget",
     "refuse_dash",
+    "signed_in_status",
     "sync_context",
     "sync_disable",
     "sync_enable",
     "sync_move",
+    "unhide",
 ]
 
 DAEMON_UNREACHABLE = "unreachable"
+CANT_SYNC = "CLICantSyncTresor"
 MERGE_FOLDER = "merge-folder"
 MOVE_FOLDER = "move-folder"
 FORGET_FOLDER = "forget-folder"
@@ -149,13 +165,11 @@ def _read_remembered(account: str) -> dict[str, str]:
         raise PluginError(error.code, str(error)) from error
 
 
-def sync_context(ctx: Context, tresor_id: str, account_key: str | None) -> SyncContext:
-    """Fresh `status` + `tresors`, checked; raises `PluginError` on any refusal.
+def signed_in_status(ctx: Context, account_key: str | None) -> StatusInfo:
+    """Fresh `status`: a running daemon, signed in to the account `account_key` names.
 
-    Requires a running, signed-in daemon (`plugin.daemonStopped`,
-    `plugin.signedOut`, `plugin.daemonUnreachable`), the account `account_key`
-    names when given (`plugin.accountChanged`) and exactly one tresor with
-    `tresor_id` (`plugin.tresorNotFound`).
+    Raises `plugin.daemonStopped`, `plugin.signedOut`,
+    `plugin.daemonUnreachable` or `plugin.accountChanged`.
     """
     assert ctx.cli_path is not None  # the commands are registered with requires_cli
     result = cli.run(ctx.cli_path, ["status"], mutating=False, env=ctx.env)
@@ -173,7 +187,19 @@ def sync_context(ctx: Context, tresor_id: str, account_key: str | None) -> SyncC
         raise PluginError("plugin.signedOut")
     if account_key is not None and state.account_key(info.account) != account_key:
         raise PluginError("plugin.accountChanged")
+    return info
 
+
+def sync_context(ctx: Context, tresor_id: str, account_key: str | None) -> SyncContext:
+    """Fresh `status` + `tresors`, checked; raises `PluginError` on any refusal.
+
+    Requires a running, signed-in daemon (`plugin.daemonStopped`,
+    `plugin.signedOut`, `plugin.daemonUnreachable`), the account `account_key`
+    names when given (`plugin.accountChanged`) and exactly one tresor with
+    `tresor_id` (`plugin.tresorNotFound`).
+    """
+    info = signed_in_status(ctx, account_key)
+    assert ctx.cli_path is not None  # the commands are registered with requires_cli
     result = cli.run(ctx.cli_path, ["tresors"], mutating=False, env=ctx.env)
     if not result.ok:
         raise _read_failure(result, "tresors")
@@ -374,6 +400,11 @@ def sync_enable(args: argparse.Namespace, ctx: Context) -> protocol.Envelope:
             return refusal
 
     folder = str(target.path)
+    # Whether a refusal would be about the tresor rather than the folder (T63).
+    try:
+        fresh_default = target.used_default and folder_entry_count(target.path) == 0
+    except OSError:
+        fresh_default = False
     try:
         previous = _remember(sync.account, tresor.id, folder)
     except PluginError as error:
@@ -387,13 +418,48 @@ def sync_enable(args: argparse.Namespace, ctx: Context) -> protocol.Envelope:
         detail = result.error.description if result.error is not None else ""
         return protocol.indeterminate(PluginError("plugin.indeterminate", detail))
     if not result.ok:
-        try:
-            _remember(sync.account, tresor.id, previous)
-        except PluginError as error:
-            _log(f"could not restore the remembered folder: {error.detail}")
+        failure = _read_failure(result, "sync --start")
+        hidden = failure.code == CANT_SYNC and fresh_default and _mark_unsyncable(sync.account, tresor.id)
+        if hidden:
+            detail = f"{failure.code}: {failure.detail}" if failure.detail else failure.code
+            failure = PluginError("plugin.tresorHidden", detail)
+        else:
+            try:
+                _remember(sync.account, tresor.id, previous)
+            except PluginError as error:
+                _log(f"could not restore the remembered folder: {error.detail}")
         locations.remove_created(created)
-        return protocol.failed(_read_failure(result, "sync --start"))
+        return protocol.failed(failure)
+    _clear_unsyncable(sync.account, tresor.id)
     return protocol.done({"tresorId": tresor.id, "path": folder, "usedDefault": target.used_default})
+
+
+def _mark_unsyncable(account: str, tresor_id: str) -> bool:
+    """Tresorit refused this tresor on this device: forget its folder, hide it (T63).
+
+    One write. False when the state file couldn't be written: then nothing
+    changed, and the caller restores the previous folder as for any error.
+    """
+    try:
+        with state.StateStore() as store:
+            store.remove_sync_path(account, tresor_id)
+            store.mark_unsyncable(account, tresor_id)
+            store.save()
+    except (state.StateUnavailable, ValueError) as error:
+        _log(f"could not mark the tresor as unsyncable: {error}")
+        return False
+    return True
+
+
+def _clear_unsyncable(account: str, tresor_id: str) -> None:
+    """A sync that started proves the tresor syncs here after all. Best effort:
+    the snapshot clears the mark of a synced tresor anyway."""
+    try:
+        with state.StateStore() as store:
+            store.clear_unsyncable(account, tresor_id)
+            store.save()
+    except (state.StateUnavailable, ValueError) as error:
+        _log(f"could not clear the unsyncable mark: {error}")
 
 
 # --- sync-disable --------------------------------------------------------------
@@ -606,6 +672,29 @@ def forget(args: argparse.Namespace, ctx: Context) -> protocol.Envelope:
     return protocol.done({"tresorId": tresor.id, "path": remembered})
 
 
+# --- unhide --------------------------------------------------------------------
+
+
+def unhide(args: argparse.Namespace, ctx: Context) -> protocol.Envelope:
+    """Forget unsyncable marks (T63) of the signed-in account: all, or one id.
+
+    The way back for a tresor hidden by mistake. Changes nothing in
+    Tresorit; the next snapshot lists the tresors again.
+    """
+    info = signed_in_status(ctx, args.account_key or None)
+    wanted = args.tresor_id
+    try:
+        with state.StateStore() as store:
+            marked = sorted(store.unsyncable(info.account))
+            # Casefolded, like the snapshot's hiding and pruning.
+            gone = [key for key in marked if wanted is None or key.casefold() == wanted.casefold()]
+            store.keep_unsyncable(info.account, lambda key: key not in gone)
+            store.save()
+    except (state.StateUnavailable, ValueError) as error:
+        raise PluginError(state.WRITE_FAILED, str(error)) from error
+    return protocol.done({"count": len(gone), "tresorIds": gone})
+
+
 # --- commands ------------------------------------------------------------------
 
 
@@ -635,6 +724,10 @@ def _configure_forget(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--confirmed-path", default="")
 
 
+def _configure_unhide(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--account-key", default="")
+
+
 def _register() -> None:
     from .main import register
 
@@ -653,6 +746,10 @@ def _register() -> None:
     register(
         "forget", _configure_forget, forget, tresor_id=True,
         help="forget the remembered folder of a tresor that doesn't sync; files stay",
+    )
+    register(
+        "unhide", _configure_unhide, unhide, tresor_id_optional=True,
+        help="list tresors again that Tresorit refused to sync here (all, or `-- <id>`)",
     )
 
 

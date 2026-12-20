@@ -122,6 +122,10 @@ Item {
   // The daemon started moments ago and has listed fewer tresors than last
   // time: more are probably on the way (loadingPoll). Not in §10 yet (T56).
   property bool tresorsLoading: false
+  // Ids of tresors Tresorit refused to sync on this device. The helper
+  // leaves them out of `tresors` and `totals`; this list only lets IPC say
+  // why such an id isn't offered (T63). Never shown. Not in §10 yet.
+  property var hiddenTresorIds: []
   // True while an action runs or waits in the queue.
   readonly property bool busy: _actionActive || _queuedAction !== null
   // A service-level change in progress, for the hero ("Starting sync…"):
@@ -458,6 +462,7 @@ Item {
     _applyTotals(snapshot.totals)
     _applyTresors(snapshot.tresors)
     tresorsLoading = snapshot.tresorsLoading === true
+    _applyHidden(snapshot.hiddenTresorIds)
     _noteSyncEnds(snapshot.tresors)
     // While the Activity tab is live, `activity` owns the file rows; the
     // snapshot's (usually empty) list would make them flicker.
@@ -600,6 +605,11 @@ Item {
     if (sameSignatures(sigs, _recentFileSigs)) return
     _recentFileSigs = sigs
     recentFiles = rows
+  }
+
+  function _applyHidden(value) {
+    const ids = (Array.isArray(value) ? value : []).map(str).filter(function (id) { return id !== "" })
+    if (ids.join("\0") !== hiddenTresorIds.join("\0")) hiddenTresorIds = ids
   }
 
   function _applyTotals(value) {
@@ -949,10 +959,15 @@ Item {
       const done = _notices[action.command]
       if (done) showNotice(done.messageKey, done.message)
       _startSettle()
+      // The tresors it un-hid come back with the next snapshot (T63).
+      if (action.command === "unhide") refresh()
     } else if (envelope.result === "failed") {
       _actionFailed(action, usableError(envelope.error)
                     ? helperError(envelope.error, stderr)
                     : unknownError(String(stderr || "").trim()))
+      // Tresorit refused the tresor on this device and the helper now hides
+      // it (T63): fetch a snapshot at once so its row goes with the message.
+      if (envelope.error && envelope.error.code === "plugin.tresorHidden") refresh()
     } else if (envelope.result === "indeterminate") {
       // It may have happened: keep the optimistic state and keep polling.
       // The error goes away when a snapshot shows the target reached.
@@ -1143,6 +1158,13 @@ Item {
     const queued = _request({ command: "logout" })
     if (queued) _userSignOutAt = Date.now()
     return queued
+  }
+
+  // Lists again every tresor hidden because Tresorit refused to sync it on
+  // this device (T63: `unhide`, all marks of the signed-in account). Used by
+  // the IPC call showHiddenTresors; no panel control.
+  function showHiddenTresors() {
+    return _request({ command: "unhide", needsKey: true })
   }
 
   function unlinkDevice() {

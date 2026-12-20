@@ -198,6 +198,11 @@ PLUGIN_ERRORS: dict[str, tuple[str, str]] = dict([
         "This tresor already syncs to this folder. Choose a different folder to move it to.",
     ),
     _plugin("folderChanged", "The folder changed since you confirmed. Try again."),
+    # sync-enable got CLICantSyncTresor and the snapshot now hides the tresor (T63).
+    _plugin(
+        "tresorHidden",
+        "Tresorit can't sync this tresor on this device. It is hidden from the list.",
+    ),
     _plugin(
         "syncRootInvalid",
         "Your Tresorit folder can't be used. Choose a different one in the plugin settings.",

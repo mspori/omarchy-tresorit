@@ -489,6 +489,8 @@ def cmd_sync(state: dict[str, Any], options: dict[str, Any]) -> str:
         return ""
     if is_synced(tresor):
         raise CliError("CLIAlreadySynced")
+    if tresor.get("cantSync"):  # a tresor the real CLI refuses on this device (T63)
+        raise CliError("CLICantSyncTresor")
     raw_path = options.get("--path", "")
     if not raw_path or not os.path.isabs(raw_path):
         raise CliError("CLIInvalidSyncPath")

@@ -44,6 +44,8 @@ TOP_LEVEL: dict[str, Any] = {
     "activeFiles": list,
     "daemonProcess": (bool, type(None)),
     "tresorsLoading": bool,
+    "hiddenCount": int,
+    "hiddenTresorIds": list,
     "error": (dict, type(None)),
 }
 TRESOR = {
@@ -124,7 +126,8 @@ class SchemaChecker(unittest.TestCase):
                 "canEnable": False, "canDisable": True, "canMove": True, "canForget": False,
             }],
             "totals": {"filesLeft": 0, "errors": 0, "syncedCount": 1, "tresorCount": 1},
-            "activeFiles": [], "daemonProcess": True, "tresorsLoading": False, "error": None,
+            "activeFiles": [], "daemonProcess": True, "tresorsLoading": False,
+            "hiddenCount": 0, "hiddenTresorIds": [], "error": None,
         }
         self.assertEqual(schema_problems(example), [])
         example["tresors"][0]["transfer"]["filesLeft"] = True

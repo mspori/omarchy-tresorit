@@ -32,6 +32,11 @@ class ScanRecentTest(unittest.TestCase):
         self.tmp = Path(self._tmp.name)
         self.docs = self.tmp / "Documents"
         self.docs.mkdir()
+        # Files made here all have a ctime of "now"; these tests are about
+        # ordering by mtime, so ctime never counts (see CtimeRanking).
+        patcher = mock.patch.object(recent, "_ctime_ns", lambda path, st: st.st_mtime_ns)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def folders(self) -> list[tuple[str, str, str]]:
         return [("t1", "Documents", str(self.docs))]
@@ -345,6 +350,109 @@ class ScanRecentTest(unittest.TestCase):
 
         self.assertEqual(self.names(scan_recent(self.folders(), 10)), ["a.txt"])
 
+
+NS = 1_000_000_000
+
+
+class CtimeRanking(unittest.TestCase):
+    """T58: a file counts by max(mtime, ctime), with the future and mass-change guards."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.docs = Path(tmp.name) / "Documents"
+        self.docs.mkdir()
+        self.ctimes: dict[str, int] = {}  # file name -> ctime (s); missing = mtime
+        patcher = mock.patch.object(recent, "_ctime_ns", self.fake_ctime)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        wall = mock.patch.object(recent, "_wall", lambda: float(BASE_TS + 100_000))
+        wall.start()
+        self.addCleanup(wall.stop)
+
+    def fake_ctime(self, path: str, st: os.stat_result) -> int:
+        ctime = self.ctimes.get(os.path.basename(path))
+        return st.st_mtime_ns if ctime is None else ctime * NS
+
+    def file(self, name: str, mtime: int, ctime: int | None = None) -> None:
+        make_file(self.docs, name, mtime)
+        if ctime is not None:
+            self.ctimes[name] = ctime
+
+    def scan(self, limit: int) -> list[tuple[str, int]]:
+        rows = scan_recent([("t1", "Documents", str(self.docs))], limit).files
+        return [(row["name"], row["modifiedTs"]) for row in rows]
+
+    def test_landed_download_counts_by_ctime(self) -> None:
+        self.file("edited.txt", BASE_TS + 500)
+        self.file("download.pdf", BASE_TS - 86_400 * 300, ctime=BASE_TS + 900)
+        self.file("older.txt", BASE_TS)
+        self.assertEqual(self.scan(10), [
+            ("download.pdf", BASE_TS + 900), ("edited.txt", BASE_TS + 500), ("older.txt", BASE_TS),
+        ])
+
+    def test_ctime_older_than_mtime_changes_nothing(self) -> None:
+        self.file("a.txt", BASE_TS + 10, ctime=BASE_TS)
+        self.assertEqual(self.scan(10), [("a.txt", BASE_TS + 10)])
+
+    def test_future_ctime_is_ignored(self) -> None:
+        self.file("future.txt", BASE_TS, ctime=BASE_TS + 100_000 + recent.FUTURE_SLACK_S + 60)
+        self.file("newer.txt", BASE_TS + 50)
+        self.assertEqual(self.scan(10), [("newer.txt", BASE_TS + 50), ("future.txt", BASE_TS)])
+
+    def test_mass_ctime_change_falls_back_to_mtime(self) -> None:
+        # chmod -R a minute ago touched 11 old files (limit 10) within seconds.
+        for n in range(11):
+            self.file(f"old{n:02}.txt", BASE_TS - 86_400 + n, ctime=BASE_TS + 50_000 + n * 3)
+        # A real download, at another time, still counts by its ctime.
+        self.file("download.pdf", BASE_TS - 86_400 * 30, ctime=BASE_TS + 20_000)
+        self.file("edited.txt", BASE_TS)
+        names = [name for name, _ in self.scan(10)]
+        self.assertEqual(names[:2], ["download.pdf", "edited.txt"])
+        self.assertEqual(names[2:], [f"old{n:02}.txt" for n in range(10, 2, -1)], "the rest by mtime")
+        rows = dict(self.scan(10))
+        self.assertEqual(rows["old10.txt"], BASE_TS - 86_400 + 10, "shown with its mtime")
+
+    def test_mass_change_spanning_buckets_is_caught(self) -> None:
+        # The same burst, straddling a MASS_WINDOW_S bucket edge.
+        edge = (BASE_TS + 50_000) // recent.MASS_WINDOW_S * recent.MASS_WINDOW_S
+        for n in range(11):
+            self.file(f"old{n:02}.txt", BASE_TS - 86_400 + n, ctime=edge - 5 + n)
+        self.assertEqual(self.scan(10)[0], ("old10.txt", BASE_TS - 86_400 + 10))
+
+    def test_extra_rows_keep_the_plain_mass_threshold(self) -> None:
+        # 11 files in one burst: a mass change for limit 10, even when 5 extra rows are asked for.
+        for n in range(11):
+            self.file(f"old{n:02}.txt", BASE_TS - 86_400 + n, ctime=BASE_TS + 50_000 + n)
+        rows = scan_recent([("t1", "Documents", str(self.docs))], 10, extra=5).files
+        self.assertEqual(len(rows), 11)
+        self.assertEqual((rows[0]["name"], rows[0]["modifiedTs"]), ("old10.txt", BASE_TS - 86_400 + 10))
+
+    def test_limit_files_sharing_a_ctime_still_count(self) -> None:
+        for n in range(10):
+            self.file(f"d{n}.txt", BASE_TS - 86_400 + n, ctime=BASE_TS + 50_000 + n)
+        self.file("edited.txt", BASE_TS)
+        names = [name for name, _ in self.scan(10)]
+        self.assertEqual(names, [f"d{n}.txt" for n in range(9, -1, -1)])
+
+    def test_small_gap_is_never_a_mass_change(self) -> None:
+        # A batch of files edited minutes before they landed: all count by ctime.
+        for n in range(15):
+            self.file(f"f{n:02}.txt", BASE_TS + n, ctime=BASE_TS + 600 + n)
+        self.assertEqual(self.scan(10)[0], ("f14.txt", BASE_TS + 614))
+
+    def test_many_ctime_buckets_keep_the_newest(self) -> None:
+        # Over 8 x limit bucketed files forces compaction; the answer stays right.
+        for n in range(40):
+            self.file(f"d{n:02}.txt", BASE_TS - 86_400 * 10, ctime=BASE_TS + n * recent.MASS_WINDOW_S * 3)
+        self.assertEqual([name for name, _ in self.scan(2)], ["d39.txt", "d38.txt"])
+
+    def test_real_ctime_of_a_landed_file(self) -> None:
+        mock.patch.stopall()  # the real clock and ctime
+        make_file(self.docs, "download.pdf", BASE_TS - 86_400 * 365)  # just landed, a year-old date
+        rows = scan_recent([("t1", "Documents", str(self.docs))], 10).files
+        self.assertEqual([row["name"] for row in rows], ["download.pdf"])
+        self.assertGreaterEqual(rows[0]["modifiedTs"], int(time.time()) - 60, "counts from when it landed")
 
 if __name__ == "__main__":
     unittest.main()

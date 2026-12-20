@@ -583,4 +583,28 @@ assert.equal(Model.breakable(""), "")
   assert.equal(Model.pickerStartFolder(undefined, undefined, undefined), "")
 }
 
+// T58: a recent row seen finishing a transfer reads by its sync time.
+{
+  const modified = { tresorName: "Documents", folder: "", modifiedTs: 100 }
+  const synced = Object.assign({}, modified, { syncedTs: 200, direction: "download" })
+  assert.equal(Model.recentSynced(modified), false)
+  assert.equal(Model.recentSynced(synced), true)
+  assert.equal(Model.recentSynced(Object.assign({}, modified, { syncedTs: 0 })), false, "0 is no time")
+  assert.equal(Model.recentSynced(Object.assign({}, modified, { syncedTs: "x" })), false)
+  assert.equal(Model.recentSynced(null), false)
+  assert.equal(Model.recentTimestamp(modified), 100)
+  assert.equal(Model.recentTimestamp(synced), 200)
+  assert.equal(Model.recentTimestamp(null), undefined)
+  assert.equal(Model.recentWhenText(modified, "5 min ago"), "5 min ago")
+  assert.equal(Model.recentWhenText(synced, "5 min ago"), "synced 5 min ago")
+  assert.equal(Model.recentWhenText(synced, "just now"), "synced just now")
+  assert.equal(Model.recentWhenText(synced, ""), "", "no time, no label")
+  const tr = function(key, english) { return key === "activity.syncedWhen" ? "sync: %1" : english }
+  assert.equal(Model.recentWhenText(synced, "2 h ago", tr), "sync: 2 h ago", "translated")
+  const now = 1766150000 * 1000
+  const when = Model.relativeTime(Model.recentTimestamp({ modifiedTs: 1, syncedTs: 1766150000 - 120 }), now,
+    undefined, undefined, undefined, true)
+  assert.equal(Model.recentWhenText({ syncedTs: 1 }, when), "synced 2 min ago")
+}
+
 console.log("test_model_display: ok")

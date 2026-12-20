@@ -315,6 +315,7 @@ var ENGLISH = {
   "activity.percent": "%1 %",
   "activity.metaTwo": "%1 · %2",
   "activity.metaThree": "%1 · %2 · %3",
+  "activity.syncedWhen": "synced %1",
   "activity.showInFiles": "Show in folder"
 }
 
@@ -925,6 +926,26 @@ function activeFileMeta(row, tr, fmt) {
   return joinMeta(L, [text(r.tresorName), status, percent])
 }
 
+// A recent row seen finishing a transfer has `syncedTs` (T58): its time is
+// when it synced, else when it was modified.
+function recentSynced(row) {
+  var ts = row ? Number(row.syncedTs) : NaN
+  return isFinite(ts) && ts > 0
+}
+
+function recentTimestamp(row) {
+  if (!row) return undefined
+  return recentSynced(row) ? Number(row.syncedTs) : row.modifiedTs
+}
+
+// The time part of a recent row: "synced 2 min ago" for a synced file, the
+// plain "5 min ago" for a modified one. `when` is the formatted time.
+function recentWhenText(row, when, tr) {
+  var w = text(when)
+  if (w === "" || !recentSynced(row)) return w
+  return lookups(tr).t("activity.syncedWhen", [w])
+}
+
 // The folder inside the tresor is cut in the middle past this many
 // characters, so the time at the end of the line stays visible.
 var RECENT_FOLDER_MAX_CHARS = 32
@@ -989,6 +1010,9 @@ if (typeof module !== "undefined") {
     activityProgress: activityProgress,
     activeFileMeta: activeFileMeta,
     recentFileMeta: recentFileMeta,
+    recentSynced: recentSynced,
+    recentTimestamp: recentTimestamp,
+    recentWhenText: recentWhenText,
     activityIds: activityIds
   }
 }

@@ -162,6 +162,27 @@ TestCase {
     Assert.equal(list(c).cursorTarget("recent:k1").meta, "Documents · Reports · just now")
   }
 
+  // T58: a file seen finishing a transfer reads by its sync time, a
+  // modified one by its modified time, in the order the service gives.
+  function test_synced_time_label() {
+    var rows = [
+      { key: "s1", tresorId: "Documents", tresorName: "Documents", name: "old.pdf", folder: "",
+        path: "/home/u/Tresorit/Documents/old.pdf", modifiedTs: nowSec - 30 * 86400, sizeBytes: 1,
+        syncedTs: nowSec - 120, direction: "download" },
+      { key: "s2", tresorId: "Documents", tresorName: "Documents", name: "new.pdf", folder: "Reports",
+        path: "/home/u/Tresorit/Documents/Reports/new.pdf", modifiedTs: nowSec - 300, sizeBytes: 1,
+        syncedTs: nowSec - 5, direction: "upload" },
+      recent()[0]
+    ]
+    var c = make({ recentFiles: rows })
+    c.selectTab("activity")
+    var l = list(c)
+    Assert.deepEqual(l.recentIds, ["recent:s1", "recent:s2", "recent:k1"], "service order kept")
+    Assert.equal(l.cursorTarget("recent:s1").meta, "Documents · synced 2 min ago")
+    Assert.equal(l.cursorTarget("recent:s2").meta, "Documents · Reports · synced just now")
+    Assert.equal(l.cursorTarget("recent:k1").meta, "Documents · Reports · 5 min ago")
+  }
+
   function activeFile(n) {
     return { key: "n" + n, tresorId: "Documents", tresorName: "Documents", fileName: "f" + n + ".txt",
       status: "uploading", progress: 0.1, localPath: "/home/u/Tresorit/Documents/f" + n + ".txt", canOpen: true }

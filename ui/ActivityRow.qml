@@ -38,11 +38,13 @@ CursorSurface {
   readonly property bool canShow: Model.activityCanShow(row, active)
   readonly property real progress: active ? Model.activityProgress(row) : -1
 
-  readonly property var when: active || !row ? "" : Model.relativeTime(row.modifiedTs, now,
+  // A recent file seen finishing a transfer reads "synced 2 min ago" (T58),
+  // any other its modified time.
+  readonly property var when: active || !row ? "" : Model.relativeTime(Model.recentTimestamp(row), now,
     strings ? strings.tn : undefined, strings ? strings.t : undefined, Commons.I18n.formatNumber, true)
-  readonly property string whenText: Model.isDateMarker(when)
+  readonly property string whenText: Model.recentWhenText(row, Model.isDateMarker(when)
     ? when.date.toLocaleDateString(Qt.locale(Commons.I18n.formatLocale), Locale.ShortFormat)
-    : String(when)
+    : String(when), strings ? strings.t : undefined)
   readonly property string meta: !row ? "" : active
     ? Model.activeFileMeta(row, strings ? strings.t : undefined, Commons.I18n.formatNumber)
     : Model.recentFileMeta(row, whenText, strings ? strings.t : undefined)

@@ -54,6 +54,7 @@ tresorit_helper/          Python package, stdlib only
   paths.py                sync-path safety policy
   locations.py            default sync location resolver
   recent.py               recent-files scanner
+  synced.py               sync history: files seen finishing a transfer (RECENT's top)
   snapshot.py             status + activity snapshots
   actions_sync.py         enable/disable/move/forget
   actions_daemon.py       start/stop, drive mount/unmount
@@ -120,7 +121,7 @@ modules.
 |---|---|---|
 | `status` | | Full snapshot (§4) |
 | `activity` | | Fast: active files + totals, target ≤ 500 ms (§5) |
-| `recent` | `[--limit N]` | Recently modified files in synced folders (§5) |
+| `recent` | `[--limit N]` | Recently synced, then recently changed files (mtime or ctime) in synced folders (§5) |
 | `start` / `stop` | | Start / stop the daemon |
 | `sync-enable` | `<id> --account-key K [--path P] [--confirmed]` | Start syncing. Without `--path`: remembered usable folder, else default location |
 | `sync-disable` | `<id>` | Stop syncing; local files stay |
@@ -256,11 +257,69 @@ common path to one click.
 ```json
 {"schema": 3, "ok": true,
  "recentFiles": [{"key": "", "tresorId": "", "tresorName": "", "name": "report.pdf",
-   "folder": "Reports/2026", "path": "/abs/path/report.pdf", "modifiedTs": 1766150000, "sizeBytes": 1234}],
+   "folder": "Reports/2026", "path": "/abs/path/report.pdf", "modifiedTs": 1766150000, "sizeBytes": 1234,
+   "syncedTs": 1766150100, "direction": "download"}],
+ "truncated": false,
  "error": null}
 ```
-"Recent" is based on file modification time inside synced tresor folders,
-replacing v1's guessed history. Nothing about it is persisted.
+"Recent" shows what synced most recently, like Dropbox: first the files the
+plugin saw finishing a transfer (rows with `syncedTs`, and `direction`
+`upload`/`download` when known), newest sync first; then, up to the limit,
+the newest modified files in the synced tresor folders, without repeating a
+file (same `key`). A download keeps the remote file's date, so modification
+time alone would never move it from SYNCING NOW to RECENT.
+
+The fill-up scan ranks each file by the later of its mtime and ctime, and
+`modifiedTs` is that time: a download's ctime is when it landed on disk, so
+it reaches RECENT even when nobody had the Activity tab open. A ctime more
+than a day in the future is ignored. A mass ctime change (`chmod -R`,
+copying a whole folder) would otherwise flood the list: when more files than
+the limit have a ctime within about 2 minutes of each other (120 s buckets
+and their neighbours) that is over an hour newer than their mtime, those
+files rank by mtime. The threshold is the plain limit, also when `recent`
+asks the scan for extra rows to make up for duplicates and active files.
+
+How the sync history is kept (`synced.py`): every `activity` poll stores the
+files it saw transferring (`watchedFiles`, §8). A local file proves little
+by itself (an upload's file was there all along, and a download may have an
+older copy), so a file a later poll no longer lists is recorded in
+`syncedFiles` only like this, "fresh" meaning it was last seen at most 60 s
+earlier:
+
+- its tresor is still synced, without errors, and the file is a regular
+  file inside the tresor's folder now;
+- a download: at the poll's time when fresh; otherwise only if its ctime
+  (set when it lands) is at or after that last sighting, at its ctime;
+- an upload, or a file whose direction was never seen: only when fresh and
+  its tresor is idle now. An upload that finishes while other files of its
+  tresor still transfer is not recorded (it still reaches RECENT through
+  the ctime ranking, without the "synced" label).
+
+Anything else is dropped, never kept for later. Interrupted transfers are
+never recorded: whenever `activity` or `recent` sees the daemon stopped,
+unreachable or nobody signed in, every watched file is forgotten.
+
+A file is never in SYNCING NOW and RECENT at once: `recent` leaves out the
+files the last `activity` poll saw transferring (if it was at most 60 s
+ago), and the Service filters `recentFiles` against `activeFiles`.
+
+`recent` drops entries whose file is gone, is no longer a regular file
+inside its tresor's folder, or whose tresor is no longer synced, and prunes
+them from the state file.
+
+What it misses: only the Activity tab's poll sees files transferring, so a
+transfer that starts and finishes while the tab is closed is never
+recorded in the history (no "synced" label, no direction). It still shows
+in RECENT through the ctime ranking above, unless it was part of a mass
+change. The status poll notices a tresor that stops syncing, and then makes
+the next opening of the tab fetch `recent` at once (or fetches it soon if
+open).
+
+*Privacy:* the sync history stores file paths in the state file (0600):
+at most 50 synced and 200 watched files, for the signed-in account only.
+Signing out or unlinking through the plugin (`logout`, `unlink`) clears the
+account's history once the action succeeds; another account signing in, or
+a tresor that stops syncing, also removes it.
 
 `activity` is the cheap call the service polls while the Activity tab is
 visible; it avoids the slow `tresors` call by mapping transfers to tresors
@@ -318,8 +377,21 @@ v1's `fileHistoryLimit` is dropped and ignored if present.
 0700, file 0600, atomic write + `fcntl` lock (`state.lock`).
 
 ```json
-{"version": 3, "accounts": {"<accountKey>": {"syncPaths": {"<tresorId>": "/abs/path"}, "tresorCache": {"rows": [], "savedAt": "…Z"}}}}
+{"version": 3, "accounts": {"<accountKey>": {"syncPaths": {"<tresorId>": "/abs/path"}, "tresorCache": {"rows": [], "savedAt": "…Z"},
+  "syncedFiles": [{"tresorId": "", "path": "/abs/path/file", "direction": "download", "syncedTs": 1766150100}],
+  "watchedFiles": {"seenTs": 1766150000, "files": [{"tresorId": "", "fileName": "a/b.pdf", "direction": "upload"}]}}}}
 ```
+`syncedFiles` (newest first, one per path, at most 50) and `watchedFiles` (at
+most 200; `seenTs` moves at most every 30 s for an unchanged list, so a 2 s
+poll doesn't rewrite the file) are the sync history behind RECENT (§5). Both
+hold file names. `activity` writes them only when they change, and clears
+`watchedFiles` (all accounts) when it sees the daemon stopped, unreachable
+or signed out. The `status` snapshot removes the history of tresors that
+aren't synced, only when it prunes `syncPaths` (a complete, non-empty tresor
+list) and comparing ids the same way (casefolded), and drops every account's
+history but the signed-in one's. A successful `logout` or `unlink` clears
+the account's history. v1's `completedFiles` is not migrated: the history starts
+empty.
 Migration: read v1/v2 `sync-paths.json` (also from the legacy plugin id dir
 `michaelspori.tresorit`), keep `syncPaths`, drop `activeFiles`/`completedFiles`,
 write v3, then rename the old `sync-paths.json` to

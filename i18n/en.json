@@ -230,6 +230,7 @@
   "activity.percent": "%1 %",
   "activity.metaTwo": "%1 · %2",
   "activity.metaThree": "%1 · %2 · %3",
+  "activity.syncedWhen": "synced %1",
   "activity.showInFiles": "Show in folder",
   "account.signedInAs": "Signed in as %1",
   "account.openApp": "Open Tresorit",

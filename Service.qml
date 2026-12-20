@@ -75,6 +75,9 @@ Item {
   // then at most every recentIntervalMs. Tests shorten these.
   property int activityIntervalMs: 2000
   property int recentIntervalMs: 30000
+  // A file left SYNCING NOW, or a tresor stopped syncing: refresh `recent`
+  // so it shows up there, but never closer than this to the last run.
+  property int recentSoonMs: 3000
   // Consecutive bad activity/recent results before lastError is set, so one
   // odd reply doesn't make the panel flicker.
   property int activityErrorThreshold: 3
@@ -150,6 +153,8 @@ Item {
   property var _tresorSigs: []
   property var _activeFileSigs: []
   property var _recentFileSigs: []
+  // The last `recent` reply's rows; recentFiles is these minus SYNCING NOW.
+  property var _recentRows: []
   // The exact error object the activity/recent debounce set, so it only
   // ever clears its own error, never one from a status poll or an action.
   property var _activityError: null
@@ -163,6 +168,8 @@ Item {
   // The phase the last activity result implies ("idle" | "syncing" |
   // "error"), to spot transitions; "" = none yet.
   property string _activityState: ""
+  // Ids of the tresors the last snapshot showed syncing; null = no snapshot yet.
+  property var _syncingTresorIds: null
   // Bumped when the tab closes or the account changes. A reply whose run
   // started under an older generation is dropped when it lands.
   property int _activityGeneration: 0
@@ -215,7 +222,8 @@ Item {
     "key", "tresorId", "tresorName", "fileName", "status", "progress", "localPath", "canOpen"
   ]
   readonly property var _recentFileFields: [
-    "key", "tresorId", "tresorName", "name", "folder", "path", "modifiedTs", "sizeBytes"
+    "key", "tresorId", "tresorName", "name", "folder", "path", "modifiedTs", "sizeBytes",
+    "syncedTs", "direction"
   ]
 
   // ---- settings helpers --------------------------------------------------
@@ -315,6 +323,7 @@ Item {
   // when the tab opens again.
   function _deactivateActivity() {
     _activityGeneration++
+    recentSoonTimer.stop()
     _activityFailures = 0
     _recentFailures = 0
     _recentPending = false
@@ -326,9 +335,11 @@ Item {
   // Clears the lists and drops replies started before the change.
   function _resetActivity() {
     _deactivateActivity()
+    _syncingTresorIds = null
     _activeFileSigs = []
     activeFiles = []
     _recentFileSigs = []
+    _recentRows = []
     recentFiles = []
     recentTruncated = false
     _recentLastEnd = 0
@@ -452,6 +463,7 @@ Item {
     _applyTotals(snapshot.totals)
     _applyTresors(snapshot.tresors)
     tresorsLoading = snapshot.tresorsLoading === true
+    _noteSyncEnds(snapshot.tresors)
     // While the Activity tab is live, `activity` owns the file rows; the
     // snapshot's (usually empty) list would make them flicker.
     if (Array.isArray(snapshot.activeFiles) && !activityActive) _applyActiveFiles(snapshot.activeFiles)
@@ -534,6 +546,44 @@ Item {
     tresors = rows
   }
 
+  // A tresor that was syncing in the last snapshot and isn't now has
+  // finished files RECENT should show: refresh it soon if the Activity tab
+  // is live, or on its next opening otherwise (no polling while closed).
+  function _noteSyncEnds(list) {
+    const rows = objects(list)
+    const now = {}
+    for (let i = 0; i < rows.length; i++) {
+      const t = rows[i].transfer && typeof rows[i].transfer === "object" ? rows[i].transfer : {}
+      if (str(t.status) === "syncing" || num(t.filesLeft) > 0) now[str(rows[i].id)] = true
+    }
+    const before = _syncingTresorIds
+    _syncingTresorIds = now
+    if (before === null) return
+    for (const id in before) {
+      if (!now[id]) {
+        _recentSoon()
+        return
+      }
+    }
+  }
+
+  // Asks for one `recent` run soon (see recentSoonMs). While the tab is not
+  // live, only marks the last run as old, so opening the tab fetches at once.
+  function _recentSoon() {
+    if (!activityActive) {
+      _recentLastEnd = 0
+      return
+    }
+    const wait = _recentLastEnd + recentSoonMs - Date.now()
+    if (wait <= 0) {
+      recentSoonTimer.stop()
+      fetchRecent(true)
+    } else if (!recentSoonTimer.running) {
+      recentSoonTimer.interval = Math.max(1, Math.ceil(wait))
+      recentSoonTimer.start()
+    }
+  }
+
   function _applyActiveFiles(list) {
     var rows = objects(list).slice(0, Math.max(0, activeFilesCap))
     var sigs = []
@@ -541,6 +591,20 @@ Item {
     if (sameSignatures(sigs, _activeFileSigs)) return
     _activeFileSigs = sigs
     activeFiles = rows
+    _publishRecent()
+  }
+
+  // recentFiles: the recent rows without the files in SYNCING NOW, so a
+  // file is never listed in both (T58).
+  function _publishRecent() {
+    const active = {}
+    for (let a = 0; a < activeFiles.length; a++) active[str(activeFiles[a].key)] = true
+    const rows = _recentRows.filter(function (row) { return !active[str(row.key)] })
+    const sigs = []
+    for (let i = 0; i < rows.length; i++) sigs.push(signature(rows[i], _recentFileFields))
+    if (sameSignatures(sigs, _recentFileSigs)) return
+    _recentFileSigs = sigs
+    recentFiles = rows
   }
 
   function _applyTotals(value) {
@@ -1310,7 +1374,18 @@ Item {
     }
     var reply = parsed.reply
     _activityFailures = 0
+    const before = {}
+    for (let b = 0; b < activeFiles.length; b++) before[str(activeFiles[b].key)] = true
     _applyActiveFiles(reply.activeFiles)
+    // A file left SYNCING NOW: the helper has recorded it, RECENT shows it.
+    const after = {}
+    for (let a = 0; a < activeFiles.length; a++) after[str(activeFiles[a].key)] = true
+    for (const key in before) {
+      if (!after[key]) {
+        _recentSoon()
+        break
+      }
+    }
     var t = reply.totals && typeof reply.totals === "object" ? reply.totals : {}
     var filesLeft = num(t.filesLeft)
     var errors = num(t.errors)
@@ -1389,13 +1464,8 @@ Item {
     }
     var reply = parsed.reply
     _recentFailures = 0
-    var rows = objects(reply.recentFiles).slice(0, recentFilesLimit)
-    var sigs = []
-    for (var i = 0; i < rows.length; i++) sigs.push(signature(rows[i], _recentFileFields))
-    if (!sameSignatures(sigs, _recentFileSigs)) {
-      _recentFileSigs = sigs
-      recentFiles = rows
-    }
+    _recentRows = objects(reply.recentFiles).slice(0, recentFilesLimit)
+    _publishRecent()
     recentTruncated = reply.truncated === true
     _clearActivityError()
     return true
@@ -1427,6 +1497,12 @@ Item {
 
   // An action finished: its files may have moved, so refresh recent now.
   onBusyChanged: if (!busy && activityActive) fetchRecent(true)
+
+  Timer {
+    id: recentSoonTimer
+    repeat: false
+    onTriggered: root.fetchRecent(true)
+  }
 
   Timer {
     id: activityTimer

@@ -16,11 +16,12 @@ At most three CLI calls: `status`, then `tresors` and `transfers` together.
 
 The state file is read and updated under one exclusive `StateStore` lock:
 remembered folders of tresors that no longer exist are dropped, the current
-folder of every synced tresor is remembered (as v1 did), and the tresor cache
-`activity` uses is refreshed. A state failure keeps the snapshot valid but
-sets `ok:false`, and a synced tresor whose folder isn't safely on disk can't
-be stopped or moved: the plugin never stops a sync whose folder it can't
-remember.
+folder of every synced tresor is remembered (as v1 did), the tresor cache
+`activity` uses is refreshed, and the sync history `recent` lists (T58) is
+cut to the synced tresors of the signed-in account. A state failure keeps
+the snapshot valid but sets `ok:false`, and a synced tresor whose folder
+isn't safely on disk can't be stopped or moved: the plugin never stops a
+sync whose folder it can't remember.
 
 Right after the daemon starts it lists its tresors a few at a time (T50:
 6 of 15 at first). While the daemon process is younger than
@@ -281,6 +282,10 @@ def _sync_state(
             if prune:
                 known = {row.id.casefold() for row in rows}
                 paths = {key: value for key, value in paths.items() if key.casefold() in known}
+                # Sync history (T58): a tresor that isn't synced (or no longer
+                # exists) loses its files. Same guard and id rule as above.
+                synced_ids = {row.id.casefold() for row in rows if row.synced}
+                store.forget_recent_tresors(account, lambda tresor_id: tresor_id.casefold() in synced_ids)
             for row in rows:
                 if row.synced and row.id.casefold() not in ambiguous and os.path.isabs(row.sync_path):
                     paths[row.id] = row.sync_path
@@ -294,6 +299,8 @@ def _sync_state(
                         for row in rows
                     ],
                 )
+            # Only the signed-in account keeps its sync history.
+            store.keep_recent_only_for(account)
             view.remembered = store.sync_paths(account)
             view.persisted = dict(view.remembered)
             try:

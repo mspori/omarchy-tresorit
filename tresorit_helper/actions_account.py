@@ -11,7 +11,9 @@ opened for one account can't unlink another. The plugin never sends
 `logout --wipe` (it deletes synced files); `cli.build_argv` refuses it too.
 
 Remembered sync folders in the state file are kept on sign-out and unlink,
-so signing back in can resume syncing to the same folders.
+so signing back in can resume syncing to the same folders. The account's
+sync history (the file names behind RECENT, T58) is cleared once either
+succeeds.
 
 `login` starts the daemon if it isn't running, says who is signed in if
 someone already is, and otherwise runs `tresorit-cli login` attached to the
@@ -108,11 +110,27 @@ def _mutate(ctx: Context, args: tuple[str, ...]) -> protocol.Envelope:
 # --- logout / unlink -------------------------------------------------------------
 
 
+def _forget_history(account: str, envelope: protocol.Envelope) -> protocol.Envelope:
+    """After a successful sign-out or unlink, drop the account's sync history.
+
+    The action already happened, so a state failure is only logged.
+    """
+    if envelope[1] != protocol.EXIT_DONE:
+        return envelope
+    try:
+        with state.StateStore() as store:
+            store.forget_recent(account)
+            store.save()
+    except (state.StateUnavailable, ValueError, OSError) as error:
+        print(f"sync history not cleared: {error}", file=sys.stderr)
+    return envelope
+
+
 def logout(args: argparse.Namespace, ctx: Context) -> protocol.Envelope:
-    _signed_in(ctx)
+    info = _signed_in(ctx)
     if not args.confirmed:
         return protocol.needs_confirmation(KIND_SIGN_OUT)
-    return _mutate(ctx, LOGOUT_ARGS)
+    return _forget_history(info.account, _mutate(ctx, LOGOUT_ARGS))
 
 
 def unlink(args: argparse.Namespace, ctx: Context) -> protocol.Envelope:
@@ -121,7 +139,7 @@ def unlink(args: argparse.Namespace, ctx: Context) -> protocol.Envelope:
         raise PluginError("plugin.accountChanged")
     if not args.confirmed:
         return protocol.needs_confirmation(KIND_UNLINK)
-    return _mutate(ctx, UNLINK_ARGS)
+    return _forget_history(info.account, _mutate(ctx, UNLINK_ARGS))
 
 
 def _configure_logout(parser: argparse.ArgumentParser) -> None:

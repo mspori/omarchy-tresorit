@@ -8,11 +8,12 @@
 #
 # The plugin folder is always ~/.config/omarchy/plugins/mspori.tresorit.
 #
-# THE INSTALL GOES LIVE AT ONCE. The shell watches the plugins folder and
-# reloads a plugin about 150 ms after its files change, so the bar switches to
-# the new version as soon as this command finishes. No restart is needed;
-# `omarchy-shell shell reloadPlugins` forces a reload if it ever doesn't.
-# This script never runs either.
+# AFTER AN INSTALL OR --restore, RUN `omarchy restart shell` TO LOAD IT.
+# The shell notices the change and reloads the plugin, but it keeps running
+# the code it already loaded from the same files (it can't clear its QML
+# cache), and `omarchy-shell shell reloadPlugins` doesn't help either. Until
+# the restart the bar runs the previous version, whose own files are gone, so
+# its panel may show errors. This script never restarts or reloads anything.
 #
 # Install:
 #   1. copies the whole plugin folder (.git included) to a new timestamped
@@ -60,7 +61,7 @@ die() {
   warn "$*"
   exit 1
 }
-usage() { sed -n '2,50p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,/^set -euo/{/^set -euo/d;s/^# \{0,1\}//;p}' "${BASH_SOURCE[0]}"; }
 q() { printf '%q' "$1"; }
 ino() { stat -c %i -- "$1" 2>/dev/null || true; }
 
@@ -531,7 +532,7 @@ Install v1 first (omarchy plugin add …); this script only replaces an installe
     say "     to $backup_root/$plugin_id-<UTC time>-before-dev-install"
     say "  2. install these $file_count files (plus the installed .git):"
     tr '\0' '\n' <"$list" | sed 's/^/       /'
-    say "  3. swap them in; the bar switches to this version at once"
+    say "  3. swap them in; then run \`omarchy restart shell\` to load it"
     exit 0
   fi
 
@@ -555,8 +556,8 @@ Install v1 first (omarchy plugin add …); this script only replaces an installe
   committed=1
 
   say
-  say "Installed $file_count files from $version ($branch). It is live now:"
-  say "the shell reloads the plugin by itself (\`omarchy-shell shell reloadPlugins\` forces it)."
+  say "Installed $file_count files from $version ($branch)."
+  say "Next:     Run \`omarchy restart shell\` to load it. Until then the bar runs the old version."
   say "Backup:   $backup_dir"
   say "Go back:  $undo_hint"
   exit 0
@@ -588,7 +589,7 @@ if ((dry_run)); then
   else
     say "  1. (no plugin folder installed now, so no backup)"
   fi
-  say "  2. put the files of $backup_src back; the bar switches at once"
+  say "  2. put the files of $backup_src back; then run \`omarchy restart shell\` to load it"
   exit 0
 fi
 
@@ -607,6 +608,6 @@ diff -r --no-dereference -- "$backup_src" "$target" >/dev/null || die "the resto
 committed=1
 
 say
-say "Restored $backup_src. It is live now:"
-say "the shell reloads the plugin by itself (\`omarchy-shell shell reloadPlugins\` forces it)."
+say "Restored $backup_src."
+say "Next:     Run \`omarchy restart shell\` to load it. Until then the bar runs the old version."
 [[ -z $backup_dir ]] || say "The version that was installed is kept in: $backup_dir"

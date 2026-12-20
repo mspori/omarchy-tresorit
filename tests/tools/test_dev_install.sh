@@ -107,6 +107,7 @@ H="$(mkhome "")"; h0="$(treehash "$H")"
 out="$(run "$H" --dry-run "$REPO" 2>&1)"; rc=$?
 check "dry-run install exits 0" "[[ $rc == 0 && \"\$out\" == *'Dry run: nothing was changed'* ]]"
 check "dry-run install lists files and commit" "[[ \"\$out\" == *'Panel.qml'* && \"\$out\" == *\"\$COMMIT\"* ]]"
+check "dry-run install says a restart loads it" "[[ \"\$out\" == *'then run \`omarchy restart shell\` to load it'* && \"\$out\" != *'at once'* ]]"
 check "dry-run install changes nothing (whole home)" "[[ \$(treehash \"\$H\") == \"\$h0\" && ! -e \"\$(BR_of \"\$H\")\" ]]"
 
 # --- install --------------------------------------------------------------
@@ -116,7 +117,8 @@ check "install exits 0" "[[ $rc == 0 ]]"
 B1="$(backup_line "$out")"; G1="$(goback_line "$out")"
 check "backup printed before the install happened" "[[ \$(printf '%s\n' \"\$out\" | grep -n '^Go back:' | head -1 | cut -d: -f1) -lt \$(printf '%s\n' \"\$out\" | grep -n '^Installed ' | cut -d: -f1) ]]"
 check "backup and restore command printed again at the end" "[[ \$(printf '%s\n' \"\$out\" | grep -c '^Go back:') == 2 && \$(printf '%s\n' \"\$out\" | grep -c '^Backup:') == 2 ]]"
-check "output says it is live, no restart" "[[ \"\$out\" == *'It is live now'* && \"\$out\" == *'omarchy-shell shell reloadPlugins'* && \"\$out\" != *'restart shell'* ]]"
+check "output says to restart the shell, never claims it is live" "printf '%s\n' \"\$out\" | grep -qx 'Next: *Run \`omarchy restart shell\` to load it\. Until then the bar runs the old version\.' && [[ \"\$out\" != *'live now'* && \"\$out\" != *'reloadPlugins'* ]]"
+check "help says a restart is needed" "out2=\"\$(run \"\$H\" --help)\" && [[ \"\$out2\" == *'omarchy restart shell'* && \"\$out2\" == *'This script never restarts or reloads anything'* && \"\$out2\" == *'DEV_INSTALL_NO_EXCHANGE'* && \"\$out2\" != *'set -euo'* && \"\$out2\" != *'live now'* ]]"
 check "clean worktree: final line names the commit only" "[[ \"\$out\" == *\"from \$COMMIT (\"* && \"\$out\" != *uncommitted* ]]"
 check "backup under the made-up data folder" "[[ \"\$B1\" == \"\$(BR_of \"\$H\")/mspori.tresorit-\"*-before-dev-install ]]"
 check "backup is exactly v1 incl .git" "diff -r \"\$V1\" \"\$B1\" >/dev/null"
@@ -132,9 +134,11 @@ check "restorer saved next to backups" "[[ -x \"\$(BR_of \"\$H\")/dev-install.sh
 h1="$(treehash "$H")"
 out="$(run "$H" --dry-run --restore "$B1" 2>&1)"; rc=$?
 check "dry-run restore exits 0 and changes nothing" "[[ $rc == 0 && \$(treehash \"\$H\") == \"\$h1\" ]]"
+check "dry-run restore says a restart loads it" "[[ \"\$out\" == *'then run \`omarchy restart shell\` to load it'* && \"\$out\" != *'at once'* ]]"
 
 out="$(runcmd "$H" "$G1" 2>&1)"; rc=$?
 check "printed restore command works" "[[ $rc == 0 ]] && diff -r \"\$V1\" \"\$P\" >/dev/null"
+check "restore says to restart the shell, never claims it is live" "printf '%s\n' \"\$out\" | grep -qx 'Next: *Run \`omarchy restart shell\` to load it\. Until then the bar runs the old version\.' && [[ \"\$out\" != *'live now'* && \"\$out\" != *'reloadPlugins'* ]]"
 B2="$(backup_line "$out")"
 check "restore backed up v2 first" "[[ -d \"\$B2\" && -f \"\$B2/helper.py\" && \"\$B2\" == *-before-restore ]]"
 check "first backup still there and unchanged" "diff -r \"\$V1\" \"\$B1\" >/dev/null"
@@ -271,7 +275,7 @@ for spec in "exchange:" "first:1" "second:1"; do
   for sig in HUP INT TERM QUIT PIPE; do
     H="$(mkhome "")"; P="$(P_of "$H")"
     out="$(SHIM_SIGS=$sig shimrun "$H" "$at" signal "$noex" "$REPO" 2>&1)"; rc=$?
-    check "SIG$sig during the $at rename: ignored, install completes" "[[ $rc == 0 && -e \"\$H/.shim-mark\" && \"\$out\" == *'It is live now'* ]] && is_v2 \"\$P\" && [[ \$(stages_left \"\$H\") == 0 ]]"
+    check "SIG$sig during the $at rename: ignored, install completes" "[[ $rc == 0 && -e \"\$H/.shim-mark\" && \"\$out\" == *'omarchy restart shell'* ]] && is_v2 \"\$P\" && [[ \$(stages_left \"\$H\") == 0 ]]"
     B="$(backup_line "$out")"; rm -f "$H/.shim-mark"
     out="$(SHIM_SIGS=$sig shimrun "$H" "$at" signal "$noex" --restore "$B" 2>&1)"; rc=$?
     check "SIG$sig during the $at rename (restore): ignored, restore completes" "[[ $rc == 0 && -e \"\$H/.shim-mark\" ]] && diff -r \"\$V1\" \"\$P\" >/dev/null && [[ \$(stages_left \"\$H\") == 0 ]]"

@@ -21,10 +21,12 @@ Shorthand used below:
 ## Before you begin
 
 Nothing in B1–B5 changes anything. **B6 is the first step that changes
-something**, and it switches the bar to v2 the moment it finishes. The shell
-watches the plugins folder and reloads the plugin by itself; no restart is
-needed. If the bar ever doesn't switch, `omarchy-shell shell reloadPlugins`
-forces it.
+something.** It swaps the plugin's files, and then you run
+`omarchy restart shell` to load them. The shell notices the new files and
+reloads the plugin by itself, but it keeps running the code it had already
+loaded, so the bar stays on the old version until the restart (and
+`omarchy-shell shell reloadPlugins` doesn't help). Going back (F3) needs the
+same restart.
 
 Install from the integration worktree
 `/home/michaelspori/Work/tresorit-worktrees/_branch-v2-integration`
@@ -38,7 +40,7 @@ Check the commit the dry run prints before installing.
 | B3 | Dry run: `cd /home/michaelspori/Work/tresorit-worktrees/_branch-v2-integration && tools/dev-install.sh --dry-run "$PWD"` | It prints the worktree, the commit (`v2/integration`), the files it would install and "Dry run: nothing was changed". No "uncommitted changes" warning. | |
 | B4 | Know how to get v1's remembered folders back after going back. v1 only reads `sync-paths.json`. Your full v1 file is the **oldest** backup by the stamp in its name, `sync-paths.json.migrated-20261220T062245Z` from the accidental migration on 2026-12-20; it is also the largest. The newer `.migrated-…` files are thin ones v1 re-created afterwards. Find it with `ls -1 ~/.local/state/omarchy/mspori.tresorit/ \| grep '^sync-paths.json.migrated-' \| sort \| head -1`, and compare sizes with `ls -l ~/.local/state/omarchy/mspori.tresorit/sync-paths.json.migrated-*`. | After going back (F3), v1 writes a fresh, thin `sync-paths.json` on its next poll. Copy the oldest backup over it: `cp ~/.local/state/omarchy/mspori.tresorit/sync-paths.json.migrated-20261220T062245Z ~/.local/state/omarchy/mspori.tresorit/sync-paths.json`. You don't need to stop anything first. Then check: in the v1 panel, tresors that aren't syncing offer their old folders again. | |
 | B5 | Don't run `omarchy plugin update` while v2 is installed this way. | The plugin's git checkout no longer matches its files, so an update would be confusing. Go back to v1 first. | |
-| B6 | **Changes something.** Install: `cd /home/michaelspori/Work/tresorit-worktrees/_branch-v2-integration && tools/dev-install.sh "$PWD"` | First it prints "Backup:" and "Go back:" lines. Copy the "Go back" command somewhere now; it puts v1 back exactly (it backs up v2 first). It ends with "Installed N files from `<commit>` (v2/integration). It is live now". Within a second the bar shows the new pixel Tresorit icon, with no restart. | |
+| B6 | **Changes something.** Install: `cd /home/michaelspori/Work/tresorit-worktrees/_branch-v2-integration && tools/dev-install.sh "$PWD"` | First it prints "Backup:" and "Go back:" lines. Copy the "Go back" command somewhere now; it puts v1 back exactly (it backs up v2 first). It ends with "Installed N files from `<commit>` (v2/integration)." and "Next: Run `omarchy restart shell` to load it". Run `omarchy restart shell`. After the restart the bar shows the new pixel Tresorit icon. Before it, the bar still runs v1, and v1's panel may show an error such as "CLI NOT INSTALLED" because its files are gone; that is expected. | |
 | B7 | `omarchy plugin validate ~/.config/omarchy/plugins/mspori.tresorit` | No errors. | |
 
 ## 1. Upgrade from v1
@@ -174,4 +176,4 @@ test tresor only.
 |---|---|---|---|
 | F1 | **The one step that deletes files. Optional.** For each test tresor (`<name>`, and `<name2>` if you used one): first turn its switch off, then press **R** and check that its row is under AVAILABLE. If you also forgot its folder (9.3), the row says "Not on this device". Only then delete `~/Tresorit/<name>` (and `~/Tresorit/<name2>`) by hand. | While a tresor is syncing, deleting its local folder deletes those files in the tresor too. With syncing stopped first, the files stay in Tresorit. | |
 | F2 | Remove `~/qa-custom-folder` (from 6.1) once no tresor syncs to it. Delete the test tresor(s) in the Tresorit app if you like. | | |
-| F3 | Keep v2 for daily use, or go back with the "Go back" command you copied in B6. After going back, do B4 to get v1's remembered folders back. | v1's icon and panel are back as soon as the command finishes. No restart is needed. | |
+| F3 | Keep v2 for daily use, or go back with the "Go back" command you copied in B6, then run `omarchy restart shell`. After that, do B4 to get v1's remembered folders back. | The command ends with "Next: Run `omarchy restart shell` to load it". After the restart v1's icon and panel are back. Until then the bar still runs v2, whose panel may show errors because its files are gone. | |

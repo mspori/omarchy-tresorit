@@ -1,0 +1,180 @@
+{
+  "phase": "idle",
+  "installed": true,
+  "running": true,
+  "authenticated": true,
+  "account": "user@example.com",
+  "restrictionState": "",
+  "syncRoot": "/home/u/Tresorit",
+  "tresors": [
+    {
+      "id": "Documents",
+      "name": "Documents",
+      "rawName": "Documents",
+      "owner": "user@example.com",
+      "synced": true,
+      "syncPath": "/home/u/Tresorit/Documents",
+      "linkedPath": "/home/u/Tresorit/Documents",
+      "linkedPathUsable": true,
+      "defaultPath": "/home/u/Tresorit/Documents",
+      "usesDefaultPath": true,
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      },
+      "canEnable": false,
+      "canDisable": true,
+      "canMove": true,
+      "canForget": false,
+      "pending": ""
+    },
+    {
+      "id": "Photos",
+      "name": "Photos",
+      "rawName": "Photos",
+      "owner": "user@example.com",
+      "synced": true,
+      "syncPath": "/home/u/Tresorit/Photos",
+      "linkedPath": "/home/u/Tresorit/Photos",
+      "linkedPathUsable": true,
+      "defaultPath": "/home/u/Tresorit/Photos",
+      "usesDefaultPath": true,
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      },
+      "canEnable": false,
+      "canDisable": true,
+      "canMove": true,
+      "canForget": false,
+      "pending": ""
+    },
+    {
+      "id": "Projects",
+      "name": "Projects",
+      "rawName": "Projects",
+      "owner": "user@example.com",
+      "synced": true,
+      "syncPath": "/home/u/Tresorit/Projects",
+      "linkedPath": "/home/u/Tresorit/Projects",
+      "linkedPathUsable": true,
+      "defaultPath": "/home/u/Tresorit/Projects",
+      "usesDefaultPath": true,
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      },
+      "canEnable": false,
+      "canDisable": true,
+      "canMove": true,
+      "canForget": false,
+      "pending": ""
+    },
+    {
+      "id": "Archive",
+      "name": "Archive",
+      "rawName": "Archive",
+      "owner": "user@example.com",
+      "synced": false,
+      "syncPath": "",
+      "linkedPath": "",
+      "linkedPathUsable": false,
+      "defaultPath": "/home/u/Tresorit/Archive",
+      "usesDefaultPath": false,
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      },
+      "canEnable": true,
+      "canDisable": false,
+      "canMove": false,
+      "canForget": false,
+      "pending": ""
+    },
+    {
+      "id": "Finance",
+      "name": "Finance",
+      "rawName": "Finance",
+      "owner": "owner1@example.com",
+      "synced": false,
+      "syncPath": "",
+      "linkedPath": "",
+      "linkedPathUsable": false,
+      "defaultPath": "/home/u/Tresorit/Finance",
+      "usesDefaultPath": false,
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      },
+      "canEnable": true,
+      "canDisable": false,
+      "canMove": false,
+      "canForget": false,
+      "pending": ""
+    },
+    {
+      "id": "Shared Team",
+      "name": "Shared Team",
+      "rawName": "Shared Team",
+      "owner": "owner2@example.com",
+      "synced": false,
+      "syncPath": "",
+      "linkedPath": "",
+      "linkedPathUsable": false,
+      "defaultPath": "/home/u/Tresorit/Shared Team",
+      "usesDefaultPath": false,
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      },
+      "canEnable": true,
+      "canDisable": false,
+      "canMove": false,
+      "canForget": false,
+      "pending": ""
+    },
+    {
+      "id": "Old Backups",
+      "name": "Old Backups",
+      "rawName": "Old Backups",
+      "owner": "user@example.com",
+      "synced": false,
+      "syncPath": "",
+      "linkedPath": "/home/u/Backups/Old",
+      "linkedPathUsable": true,
+      "defaultPath": "/home/u/Tresorit/Old Backups",
+      "usesDefaultPath": false,
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      },
+      "canEnable": true,
+      "canDisable": false,
+      "canMove": false,
+      "canForget": true,
+      "pending": ""
+    }
+  ],
+  "totals": {
+    "filesLeft": 0,
+    "errors": 0,
+    "syncedCount": 3,
+    "tresorCount": 7
+  },
+  "progress": -1,
+  "activeFiles": [],
+  "recentFiles": [],
+  "busy": false,
+  "refreshing": false,
+  "lastError": null,
+  "notice": null,
+  "pendingConfirmation": null,
+  "_comment": "3 synced, 4 available"
+}

@@ -1,0 +1,103 @@
+{
+  "phase": "idle",
+  "installed": true,
+  "running": true,
+  "authenticated": true,
+  "account": "user@example.com",
+  "restrictionState": "",
+  "syncRoot": "/home/u/Tresorit",
+  "tresors": [
+    {
+      "id": "t-markup",
+      "name": "<b>Q4</b> & \"Plans\" %2",
+      "rawName": "<b>Q4</b> & \"Plans\" %2",
+      "owner": "user@example.com",
+      "synced": true,
+      "syncPath": "/home/u/Tresorit/<b>Q4</b> & \"Plans\" %2",
+      "linkedPath": "/home/u/Tresorit/<b>Q4</b> & \"Plans\" %2",
+      "linkedPathUsable": true,
+      "defaultPath": "/home/u/Tresorit/<b>Q4</b> & \"Plans\" %2",
+      "usesDefaultPath": true,
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      },
+      "canEnable": false,
+      "canDisable": true,
+      "canMove": true,
+      "canForget": false,
+      "pending": ""
+    },
+    {
+      "id": "Photos",
+      "name": "Photos",
+      "rawName": "Photos",
+      "owner": "user@example.com",
+      "synced": false,
+      "syncPath": "",
+      "linkedPath": "",
+      "linkedPathUsable": false,
+      "defaultPath": "/home/u/Tresorit/Photos",
+      "usesDefaultPath": false,
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      },
+      "canEnable": true,
+      "canDisable": false,
+      "canMove": false,
+      "canForget": false,
+      "pending": ""
+    },
+    {
+      "id": "Archive",
+      "name": "Archive",
+      "rawName": "Archive",
+      "owner": "user@example.com",
+      "synced": false,
+      "syncPath": "",
+      "linkedPath": "",
+      "linkedPathUsable": false,
+      "defaultPath": "/home/u/Tresorit/Archive",
+      "usesDefaultPath": false,
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      },
+      "canEnable": true,
+      "canDisable": false,
+      "canMove": false,
+      "canForget": false,
+      "pending": ""
+    }
+  ],
+  "totals": {
+    "filesLeft": 0,
+    "errors": 0,
+    "syncedCount": 1,
+    "tresorCount": 3
+  },
+  "progress": -1,
+  "activeFiles": [],
+  "recentFiles": [],
+  "busy": false,
+  "refreshing": false,
+  "lastError": null,
+  "notice": null,
+  "pendingConfirmation": {
+    "kind": "move-folder",
+    "action": "sync-move",
+    "tresorId": "t-markup",
+    "tresorName": "<b>Q4</b> & \"Plans\" %2",
+    "path": "/home/u/<i>new</i> &lt;dir&gt; %1/<img src=x>",
+    "entryCount": 0,
+    "args": {
+      "tresorId": "t-markup",
+      "path": "/home/u/<i>new</i> &lt;dir&gt; %1/<img src=x>"
+    }
+  },
+  "_comment": "markup characters and %N in the tresor name and path must show literally"
+}

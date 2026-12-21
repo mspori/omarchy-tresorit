@@ -1,0 +1,3 @@
+Error code:	CLITargetUserIsAlreadyTresorMemberInWrongState
+Description:	The user is already a member of this Tresor in a different state
+Trace:	-

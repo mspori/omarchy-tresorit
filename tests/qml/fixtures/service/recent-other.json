@@ -1,0 +1,38 @@
+{
+  "schema": 3,
+  "ok": true,
+  "recentFiles": [
+    {
+      "key": "00000000000000000000000000000000000000000000000000000000000000c8",
+      "tresorId": "Archive",
+      "tresorName": "Archive",
+      "name": "scan-0.png",
+      "folder": "2026",
+      "path": "/home/u/Tresorit/Archive/2026/scan-0.png",
+      "modifiedTs": 1766150000,
+      "sizeBytes": 1234
+    },
+    {
+      "key": "00000000000000000000000000000000000000000000000000000000000000c9",
+      "tresorId": "Archive",
+      "tresorName": "Archive",
+      "name": "scan-1.png",
+      "folder": "2026",
+      "path": "/home/u/Tresorit/Archive/2026/scan-1.png",
+      "modifiedTs": 1766149940,
+      "sizeBytes": 1235
+    },
+    {
+      "key": "00000000000000000000000000000000000000000000000000000000000000ca",
+      "tresorId": "Archive",
+      "tresorName": "Archive",
+      "name": "scan-2.png",
+      "folder": "2026",
+      "path": "/home/u/Tresorit/Archive/2026/scan-2.png",
+      "modifiedTs": 1766149880,
+      "sizeBytes": 1236
+    }
+  ],
+  "truncated": false,
+  "error": null
+}

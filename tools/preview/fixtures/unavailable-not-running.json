@@ -1,0 +1,31 @@
+{
+  "phase": "unavailable",
+  "installed": true,
+  "running": false,
+  "authenticated": false,
+  "account": "",
+  "restrictionState": "",
+  "syncRoot": "/home/u/Tresorit",
+  "tresors": [],
+  "totals": {
+    "filesLeft": 0,
+    "errors": 0,
+    "syncedCount": 0,
+    "tresorCount": 0
+  },
+  "progress": -1,
+  "activeFiles": [],
+  "recentFiles": [],
+  "busy": false,
+  "refreshing": false,
+  "lastError": {
+    "messageKey": "error.plugin.timeout",
+    "message": "Tresorit didn't answer in time.",
+    "detail": ""
+  },
+  "notice": null,
+  "pendingConfirmation": null,
+  "_comment": "can't reach Tresorit and no tresorit-daemon process runs: Start Tresorit + Try again",
+  "reachable": false,
+  "daemonProcess": false
+}

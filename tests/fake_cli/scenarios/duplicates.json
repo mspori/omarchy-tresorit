@@ -1,0 +1,61 @@
+{
+  "running": true,
+  "account": "user@example.com",
+  "restriction": "Normal",
+  "drive": "",
+  "tresors": [
+    {
+      "name": "Projects",
+      "id": "id1",
+      "syncPath": "/home/u/Tresorit/Projects (id1)",
+      "owner": "user@example.com",
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      }
+    },
+    {
+      "name": "Projects",
+      "id": "id2",
+      "syncPath": null,
+      "owner": "owner1@example.com"
+    },
+    {
+      "name": "Notes (draft)",
+      "syncPath": "/home/u/Tresorit/Notes (draft)",
+      "owner": "user@example.com",
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      }
+    },
+    {
+      "name": "Documents",
+      "syncPath": "/home/u/Tresorit/Documents",
+      "owner": "user@example.com",
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      }
+    }
+  ],
+  "activeFiles": [],
+  "logging": {
+    "sendLogs": true,
+    "collectMetrics": true
+  },
+  "proxy": {
+    "useSystemProxy": true,
+    "type": "",
+    "host": "",
+    "port": "",
+    "username": "",
+    "passwordSet": null
+  },
+  "login": {},
+  "failures": {},
+  "delays": {}
+}

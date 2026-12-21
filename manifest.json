@@ -5,7 +5,7 @@
   "version": "1.0.0",
   "author": "Michael Spori",
   "license": "MIT",
-  "description": "Tresorit status, transfer activity, and selective tresor sync controls in the Omarchy bar.",
+  "description": "Tresorit in the Omarchy bar: sync status at a glance, one-click selective tresor sync, recent activity and account controls.",
   "kinds": [
     "bar-widget"
   ],
@@ -14,13 +14,15 @@
   },
   "barWidget": {
     "displayName": "Tresorit",
-    "description": "Monitor Tresorit and choose which tresors are synced.",
+    "description": "See Tresorit's sync status, sync tresors with one click, and check recent activity and your account.",
     "category": "Files",
     "allowMultiple": false,
     "defaultSection": "right",
     "defaults": {
       "refreshIntervalSec": 30,
-      "fileHistoryLimit": 50
+      "syncRoot": "",
+      "notifications": true,
+      "recentFilesLimit": 25
     },
     "schema": [
       {
@@ -30,16 +32,32 @@
         "min": 10,
         "max": 3600,
         "step": 5,
-        "defaultValue": 30
+        "defaultValue": 30,
+        "description": "How often Tresorit's status is checked."
       },
       {
-        "key": "fileHistoryLimit",
+        "key": "syncRoot",
+        "type": "path",
+        "label": "Sync folder",
+        "defaultValue": "",
+        "description": "Folder that new tresor syncs go into. Empty means ~/Tresorit."
+      },
+      {
+        "key": "notifications",
+        "type": "boolean",
+        "label": "Desktop notifications",
+        "defaultValue": true,
+        "description": "Show desktop notifications when files can't sync, your account is restricted, or you get signed out."
+      },
+      {
+        "key": "recentFilesLimit",
         "type": "integer",
-        "label": "Synced file history",
+        "label": "Recent files shown",
         "min": 10,
-        "max": 200,
-        "step": 10,
-        "defaultValue": 50
+        "max": 100,
+        "step": 5,
+        "defaultValue": 25,
+        "description": "How many recently changed files the Activity tab lists."
       }
     ]
   }

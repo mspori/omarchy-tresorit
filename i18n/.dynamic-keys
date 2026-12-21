@@ -1,0 +1,4 @@
+# Keys built at runtime, which tools/lint-i18n.js can't find as string
+# literals in the code. One key or prefix wildcard (`prefix.*`) per line;
+# `#` starts a comment. Keep this list short: a literal key in the code is
+# always better, because the lint then checks it.

@@ -1,0 +1,10 @@
+{
+  "schema": 3,
+  "ok": true,
+  "totals": {
+    "filesLeft": 0,
+    "errors": 1
+  },
+  "activeFiles": [],
+  "error": null
+}

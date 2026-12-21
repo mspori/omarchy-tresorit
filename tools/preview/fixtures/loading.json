@@ -1,0 +1,26 @@
+{
+  "_comment": "before the first snapshot: quiet loading state, never an error",
+  "hasSnapshot": false,
+  "phase": "",
+  "installed": true,
+  "running": true,
+  "authenticated": true,
+  "account": "",
+  "restrictionState": "",
+  "syncRoot": "/home/u/Tresorit",
+  "tresors": [],
+  "totals": {
+    "filesLeft": 0,
+    "errors": 0,
+    "syncedCount": 0,
+    "tresorCount": 0
+  },
+  "progress": -1,
+  "activeFiles": [],
+  "recentFiles": [],
+  "busy": false,
+  "refreshing": false,
+  "lastError": null,
+  "notice": null,
+  "pendingConfirmation": null
+}

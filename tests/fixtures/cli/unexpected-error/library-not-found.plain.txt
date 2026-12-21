@@ -1,0 +1,4 @@
+Error code:     UnexpectedError
+Description:    unexpected error
+Trace:          ["AsyncAPILibraryNotFound","drive_commands.cpp",60,{},[["AsyncAPILibraryNotFound","async_tre
+sorit.hpp",251,{},[],{}]],{}]

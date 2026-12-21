@@ -1,0 +1,38 @@
+{
+  "schema": 3,
+  "ok": true,
+  "recentFiles": [
+    {
+      "key": "0000000000000000000000000000000000000000000000000000000000000064",
+      "tresorId": "Documents",
+      "tresorName": "Documents",
+      "name": "report-0.pdf",
+      "folder": "Reports/2026",
+      "path": "/home/u/Tresorit/Documents/Reports/2026/report-0.pdf",
+      "modifiedTs": 1766150000,
+      "sizeBytes": 1234
+    },
+    {
+      "key": "0000000000000000000000000000000000000000000000000000000000000065",
+      "tresorId": "Documents",
+      "tresorName": "Documents",
+      "name": "report-1.pdf",
+      "folder": "Reports/2026",
+      "path": "/home/u/Tresorit/Documents/Reports/2026/report-1.pdf",
+      "modifiedTs": 1766149940,
+      "sizeBytes": 1235
+    },
+    {
+      "key": "0000000000000000000000000000000000000000000000000000000000000066",
+      "tresorId": "Documents",
+      "tresorName": "Documents",
+      "name": "report-2.pdf",
+      "folder": "Reports/2026",
+      "path": "/home/u/Tresorit/Documents/Reports/2026/report-2.pdf",
+      "modifiedTs": 1766149880,
+      "sizeBytes": 1236
+    }
+  ],
+  "truncated": false,
+  "error": null
+}

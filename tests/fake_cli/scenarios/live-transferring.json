@@ -1,0 +1,136 @@
+{
+  "running": true,
+  "account": "user@example.com",
+  "restriction": "Normal",
+  "drive": "",
+  "tresors": [
+    {
+      "name": "Tresor 1",
+      "syncPath": null,
+      "owner": "user@example.com"
+    },
+    {
+      "name": "Tresor 2",
+      "syncPath": null,
+      "owner": "user@example.com"
+    },
+    {
+      "name": "Tresor 3",
+      "syncPath": "/home/u/Tresorit/Tresor 3",
+      "owner": "user@example.com",
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      }
+    },
+    {
+      "name": "Tresor 4",
+      "syncPath": null,
+      "owner": "user@example.com"
+    },
+    {
+      "name": "Tresor 5",
+      "syncPath": null,
+      "owner": "user@example.com"
+    },
+    {
+      "name": "Tresor 6",
+      "syncPath": "/home/u/Tresorit/Tresor 6",
+      "owner": "user@example.com",
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      }
+    },
+    {
+      "name": "Tresor 7",
+      "syncPath": null,
+      "owner": "user@example.com"
+    },
+    {
+      "name": "Tresor 8",
+      "syncPath": null,
+      "owner": "user@example.com"
+    },
+    {
+      "name": "Tresor 9",
+      "syncPath": null,
+      "owner": "user@example.com"
+    },
+    {
+      "name": "Tresor 10",
+      "syncPath": "/home/u/Tresorit/Tresor 10",
+      "owner": "user@example.com",
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      }
+    },
+    {
+      "name": "Tresor 11",
+      "syncPath": null,
+      "owner": "user@example.com"
+    },
+    {
+      "name": "Tresor 12",
+      "syncPath": "/home/u/Tresorit/Tresor 12",
+      "owner": "user@example.com",
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      }
+    },
+    {
+      "name": "Tresor 13",
+      "syncPath": null,
+      "owner": "user@example.com"
+    },
+    {
+      "name": "Tresor 14",
+      "syncPath": "/home/u/Tresorit/Tresor 14",
+      "owner": "user@example.com",
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      }
+    },
+    {
+      "name": "Tresor 15",
+      "syncPath": "/home/u/Tresorit/Tresor 15",
+      "owner": "user@example.com",
+      "transfer": {
+        "status": "syncing",
+        "filesLeft": 1,
+        "errors": 0
+      }
+    }
+  ],
+  "activeFiles": [
+    {
+      "tresor": "Tresor 15",
+      "file": "file1.mkv",
+      "status": "uploading",
+      "progress": "6"
+    }
+  ],
+  "logging": {
+    "sendLogs": true,
+    "collectMetrics": true
+  },
+  "proxy": {
+    "useSystemProxy": true,
+    "type": "",
+    "host": "",
+    "port": "",
+    "username": "",
+    "passwordSet": null
+  },
+  "login": {},
+  "failures": {},
+  "delays": {}
+}

@@ -1,0 +1,149 @@
+{
+  "phase": "error",
+  "installed": true,
+  "running": true,
+  "authenticated": true,
+  "account": "user@example.com",
+  "restrictionState": "",
+  "syncRoot": "/home/u/Tresorit",
+  "tresors": [
+    {
+      "id": "Documents",
+      "name": "Documents",
+      "rawName": "Documents",
+      "owner": "user@example.com",
+      "synced": true,
+      "syncPath": "/home/u/Tresorit/Documents",
+      "linkedPath": "/home/u/Tresorit/Documents",
+      "linkedPathUsable": true,
+      "defaultPath": "/home/u/Tresorit/Documents",
+      "usesDefaultPath": true,
+      "transfer": {
+        "status": "error",
+        "filesLeft": 0,
+        "errors": 2
+      },
+      "canEnable": false,
+      "canDisable": true,
+      "canMove": true,
+      "canForget": false,
+      "pending": ""
+    },
+    {
+      "id": "Photos",
+      "name": "Photos",
+      "rawName": "Photos",
+      "owner": "user@example.com",
+      "synced": true,
+      "syncPath": "/home/u/Tresorit/Photos",
+      "linkedPath": "/home/u/Tresorit/Photos",
+      "linkedPathUsable": true,
+      "defaultPath": "/home/u/Tresorit/Photos",
+      "usesDefaultPath": true,
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      },
+      "canEnable": false,
+      "canDisable": true,
+      "canMove": true,
+      "canForget": false,
+      "pending": ""
+    },
+    {
+      "id": "Projects",
+      "name": "Projects",
+      "rawName": "Projects",
+      "owner": "user@example.com",
+      "synced": true,
+      "syncPath": "/home/u/Tresorit/Projects",
+      "linkedPath": "/home/u/Tresorit/Projects",
+      "linkedPathUsable": true,
+      "defaultPath": "/home/u/Tresorit/Projects",
+      "usesDefaultPath": true,
+      "transfer": {
+        "status": "error",
+        "filesLeft": 0,
+        "errors": 1
+      },
+      "canEnable": false,
+      "canDisable": true,
+      "canMove": true,
+      "canForget": false,
+      "pending": ""
+    },
+    {
+      "id": "Archive",
+      "name": "Archive",
+      "rawName": "Archive",
+      "owner": "user@example.com",
+      "synced": false,
+      "syncPath": "",
+      "linkedPath": "",
+      "linkedPathUsable": false,
+      "defaultPath": "/home/u/Tresorit/Archive",
+      "usesDefaultPath": false,
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      },
+      "canEnable": true,
+      "canDisable": false,
+      "canMove": false,
+      "canForget": false,
+      "pending": ""
+    }
+  ],
+  "totals": {
+    "filesLeft": 0,
+    "errors": 3,
+    "syncedCount": 3,
+    "tresorCount": 4
+  },
+  "progress": -1,
+  "activeFiles": [
+    {
+      "key": "db3203e866738c9225522d094122e1b143236d294d2827d47292b426786d49f9",
+      "tresorId": "Documents",
+      "tresorName": "Documents",
+      "fileName": "locked.docx",
+      "status": "error",
+      "progress": null,
+      "localPath": "/home/u/Tresorit/Documents/locked.docx",
+      "canOpen": true
+    },
+    {
+      "key": "a65bfc9ada71d861dd263502b9e46a36cb673f7bf96445b1e1712380d640a5d7",
+      "tresorId": "Documents",
+      "tresorName": "Documents",
+      "fileName": "too-long-name.txt",
+      "status": "error",
+      "progress": null,
+      "localPath": "/home/u/Tresorit/Documents/too-long-name.txt",
+      "canOpen": true
+    },
+    {
+      "key": "29cbd9126f1702d7d9bf9004dac85b35fbc8ed8b41992e430ac5cebd3f8c1171",
+      "tresorId": "Projects",
+      "tresorName": "Projects",
+      "fileName": "build.zip",
+      "status": "error",
+      "progress": null,
+      "localPath": "/home/u/Tresorit/Projects/build.zip",
+      "canOpen": true
+    }
+  ],
+  "recentFiles": [],
+  "busy": false,
+  "refreshing": false,
+  "lastError": {
+    "messageKey": "error.cli.cantSyncTresor",
+    "message": "Tresorit can't sync this tresor.",
+    "detail": "CLICantSyncTresor"
+  },
+  "notice": null,
+  "pendingConfirmation": null,
+  "_comment": "3 files can't sync, plus a failed action"
+}

@@ -1,0 +1,168 @@
+{
+  "phase": "syncing",
+  "installed": true,
+  "running": true,
+  "authenticated": true,
+  "account": "<b>user</b>@example.com",
+  "restrictionState": "",
+  "syncRoot": "/home/u/Tresorit",
+  "tresors": [
+    {
+      "id": "<img src=x>",
+      "name": "<img src=x>",
+      "rawName": "<img src=x>",
+      "owner": "user@example.com",
+      "synced": true,
+      "syncPath": "/home/u/Tresorit/<img src=x>",
+      "linkedPath": "/home/u/Tresorit/<img src=x>",
+      "linkedPathUsable": true,
+      "defaultPath": "/home/u/Tresorit/<img src=x>",
+      "usesDefaultPath": true,
+      "transfer": {
+        "status": "syncing",
+        "filesLeft": 1,
+        "errors": 0
+      },
+      "canEnable": false,
+      "canDisable": true,
+      "canMove": true,
+      "canForget": false,
+      "pending": ""
+    },
+    {
+      "id": "<b>x</b>",
+      "name": "<b>x</b>",
+      "rawName": "<b>x</b>",
+      "owner": "user@example.com",
+      "synced": false,
+      "syncPath": "",
+      "linkedPath": "",
+      "linkedPathUsable": false,
+      "defaultPath": "/home/u/Tresorit/<b>x</b>",
+      "usesDefaultPath": false,
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      },
+      "canEnable": true,
+      "canDisable": false,
+      "canMove": false,
+      "canForget": false,
+      "pending": ""
+    },
+    {
+      "id": "Tom & Jerry's \"Files\"",
+      "name": "Tom & Jerry's \"Files\"",
+      "rawName": "Tom & Jerry's \"Files\"",
+      "owner": "user@example.com",
+      "synced": true,
+      "syncPath": "/home/u/Tresorit/Tom & Jerry's \"Files\"",
+      "linkedPath": "/home/u/Tresorit/Tom & Jerry's \"Files\"",
+      "linkedPathUsable": true,
+      "defaultPath": "/home/u/Tresorit/Tom & Jerry's \"Files\"",
+      "usesDefaultPath": true,
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      },
+      "canEnable": false,
+      "canDisable": true,
+      "canMove": true,
+      "canForget": false,
+      "pending": ""
+    },
+    {
+      "id": "<a href=\"https://example.com\">link</a>",
+      "name": "<a href=\"https://example.com\">link</a>",
+      "rawName": "<a href=\"https://example.com\">link</a>",
+      "owner": "owner2@example.com",
+      "synced": false,
+      "syncPath": "",
+      "linkedPath": "",
+      "linkedPathUsable": false,
+      "defaultPath": "/home/u/Tresorit/<a href=\"https://example.com\">link</a>",
+      "usesDefaultPath": false,
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      },
+      "canEnable": true,
+      "canDisable": false,
+      "canMove": false,
+      "canForget": false,
+      "pending": ""
+    },
+    {
+      "id": "&lt;escaped&gt; &amp; entity",
+      "name": "&lt;escaped&gt; &amp; entity",
+      "rawName": "&lt;escaped&gt; &amp; entity",
+      "owner": "user@example.com",
+      "synced": false,
+      "syncPath": "",
+      "linkedPath": "",
+      "linkedPathUsable": false,
+      "defaultPath": "/home/u/Tresorit/&lt;escaped&gt; &amp; entity",
+      "usesDefaultPath": false,
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      },
+      "canEnable": true,
+      "canDisable": false,
+      "canMove": false,
+      "canForget": false,
+      "pending": ""
+    }
+  ],
+  "totals": {
+    "filesLeft": 1,
+    "errors": 0,
+    "syncedCount": 2,
+    "tresorCount": 5
+  },
+  "progress": 0.5,
+  "activeFiles": [
+    {
+      "key": "a22f69f58f75d7e4e130219d67a1004343ab9e976f3e7462ca1b7d01af8ed89d",
+      "tresorId": "<img src=x>",
+      "tresorName": "<img src=x>",
+      "fileName": "<b>file</b>.txt",
+      "status": "uploading",
+      "progress": 0.5,
+      "localPath": "/home/u/Tresorit/<img src=x>/<b>file</b>.txt",
+      "canOpen": true
+    }
+  ],
+  "recentFiles": [
+    {
+      "key": "2d5a7c9e4dd121f79d5ac27d590c64d4dac7fa4658eaae54091524f27a131025",
+      "tresorId": "<img src=x>",
+      "tresorName": "<img src=x>",
+      "name": "<i>notes</i>.md",
+      "folder": "<u>dir</u>",
+      "path": "/home/u/Tresorit/<img src=x>/<u>dir</u>/<i>notes</i>.md",
+      "modifiedTs": 1766149880,
+      "sizeBytes": 100
+    }
+  ],
+  "busy": false,
+  "refreshing": false,
+  "lastError": {
+    "messageKey": "error.cli.unknown",
+    "message": "Something went wrong.",
+    "detail": "<img src=x> <b>detail</b>"
+  },
+  "notice": null,
+  "pendingConfirmation": null,
+  "_comment": "markup-shaped names must render literally",
+  "ui": {
+    "cursor": {
+      "section": "rows",
+      "index": 1
+    }
+  }
+}

@@ -36,19 +36,18 @@ class StateTestCase(unittest.TestCase):
         )
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.dir = self.root / "state" / "omarchy" / "mspori.tresorit"
+        self.dir = self.root / "state" / "omarchy" / "io.github.mspori.tresorit"
         self.file = self.dir / "state.json"
+        self.old_dir = self.root / "state" / "omarchy" / "mspori.tresorit"
         self.legacy_dir = self.root / "state" / "omarchy" / "michaelspori.tresorit"
 
     def read(self) -> dict:
         return json.loads(self.file.read_text(encoding="utf-8"))
 
-    def write_old(self, directory: Path, data: object, lock: bool = True) -> Path:
+    def write_old(self, directory: Path, data: object, name: str = "sync-paths.json") -> Path:
         directory.mkdir(parents=True, exist_ok=True)
-        path = directory / "sync-paths.json"
-        path.write_text(json.dumps(data), encoding="utf-8")
-        if lock:
-            (directory / "sync-paths.lock").write_text("", encoding="utf-8")
+        path = directory / name
+        path.write_text(data if isinstance(data, str) else json.dumps(data), encoding="utf-8")
         return path
 
 
@@ -59,11 +58,11 @@ class PathsTests(StateTestCase):
         with mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.root / "elsewhere")}):
             self.assertEqual(
                 state.state_file(),
-                self.root / "elsewhere" / "omarchy" / "mspori.tresorit" / "state.json",
+                self.root / "elsewhere" / "omarchy" / "io.github.mspori.tresorit" / "state.json",
             )
 
     def test_unset_or_relative_xdg_state_home_falls_back_to_home(self) -> None:
-        expected = self.root / "home" / ".local" / "state" / "omarchy" / "mspori.tresorit"
+        expected = self.root / "home" / ".local" / "state" / "omarchy" / "io.github.mspori.tresorit"
         for value in ("", "relative/state"):
             with mock.patch.dict(os.environ, {"XDG_STATE_HOME": value}):
                 self.assertEqual(state.state_dir(), expected)
@@ -390,12 +389,35 @@ class SafetyTests(StateTestCase):
         )
 
 
-class MigrationTests(StateTestCase):
+def tree(directory: Path) -> dict[str, tuple]:
+    """Every entry below ``directory``: mode, inode, mtime and content."""
+    found = {}
+    for path in sorted([directory, *directory.rglob("*")]):
+        info = os.lstat(path)
+        content = path.read_bytes() if stat.S_ISREG(info.st_mode) else None
+        found[str(path)] = (info.st_mode, info.st_ino, info.st_mtime_ns, content)
+    return found
+
+
+class PluginIdTests(unittest.TestCase):
+    def test_every_file_uses_the_manifest_id(self) -> None:
+        manifest = json.loads((REPO / "manifest.json").read_text(encoding="utf-8"))["id"]
+        self.assertEqual(state.PLUGIN_ID, manifest)
+        for name, line in (
+            ("Panel.qml", f'moduleName: "{manifest}"'),
+            ("ui/NotificationRules.js", f'var PLUGIN_ID = "{manifest}"'),
+            ("tools/dev-install.sh", f'plugin_id="{manifest}"'),
+        ):
+            self.assertTrue(line in (REPO / name).read_text(encoding="utf-8"), f"{name} lacks {line}")
+
+
+class TakeoverTests(StateTestCase):
+    """State stored under the plugin's earlier ids."""
+
     # Shapes v1.0.0's helper wrote (its migrate_state and tests).
-    def v1(self) -> dict:
+    def v1(self, paths: dict | None = None) -> dict:
         return {"version": 1, "accounts": {
-            account_key(ACCOUNT): {"folder-id": "/sync", "bad": "relative"},
-            account_key(OTHER): {"other-id": "/home/u/other"},
+            account_key(ACCOUNT): {"folder-id": "/sync", "bad": "relative"} if paths is None else paths,
         }}
 
     def v2(self, paths: dict | None = None) -> dict:
@@ -408,327 +430,219 @@ class MigrationTests(StateTestCase):
             account_key(OTHER): {"syncPaths": {}, "activeFiles": {}, "completedFiles": []},
         }}
 
-    @staticmethod
-    def backups(directory: Path) -> list[Path]:
-        return sorted(directory.glob("sync-paths.json.migrated-*"))
+    def v3(self, paths: dict | None = None) -> dict:
+        return {"version": 3, "accounts": {account_key(ACCOUNT): {
+            "syncPaths": {"folder-id": "/sync"} if paths is None else paths,
+        }}}
 
-    def assert_retired(self, directory: Path, original: str, count: int = 1) -> None:
-        self.assertFalse((directory / "sync-paths.json").exists())
-        self.assertFalse((directory / "sync-paths.lock").exists())
-        backups = self.backups(directory)
-        self.assertEqual(len(backups), count)
-        self.assertIn(original, [path.read_text() for path in backups])
+    def saved_paths(self) -> dict:
+        return self.read()["accounts"][account_key(ACCOUNT)]["syncPaths"]
 
-    def save_v3(self, paths: dict) -> None:
+    def codes(self, store: StateStore) -> list[tuple[str, str]]:
+        root = self.root / "state" / "omarchy"
+        return [(w["code"], str(Path(w["source"]).relative_to(root))) for w in store.warnings]
+
+    # what is taken over
+
+    def test_v3_state_of_an_intermediate_build(self) -> None:
+        """The real case: full v3 state, a key we dropped since, and v1 backups."""
+        bucket = {
+            "syncPaths": {"t1": "/home/u/Tresorit/Documents", "t2": "/home/u/Photos"},
+            "tresorCache": {
+                "rows": [{"id": "t1", "name": "Documents", "rawName": "Documents", "syncPath": "/home/u/Tresorit/Documents"}],
+                "savedAt": "2026-12-20T10:00:00Z",
+            },
+            "syncedFiles": [{"tresorId": "t1", "path": "/home/u/Tresorit/Documents/a.txt",
+                             "direction": "upload", "syncedTs": 1766150100}],
+        }
+        old = {"version": 3, "accounts": {account_key(ACCOUNT): {**bucket, "unsyncable": ["t3"]}}}
+        self.write_old(self.old_dir, old, "state.json")
+        self.write_old(self.old_dir, "", "state.lock")
+        self.write_old(self.old_dir, self.v1({"stale": "/stale"}), "sync-paths.json.migrated-20261220T000000Z")
+        self.write_old(self.old_dir, self.v2({"t1": "/older"}), "sync-paths.json.migrated-20261220T000000Z-1")
+        before = tree(self.old_dir)
         with StateStore() as store:
-            store.replace_sync_paths(ACCOUNT, paths)
-            store.save()
-
-    # plain migrations
-
-    def test_v1_migration(self) -> None:
-        old = self.write_old(self.dir, self.v1())
-        original = old.read_text()
-        with StateStore() as store:
-            self.assertEqual(store.sync_paths(ACCOUNT), {"folder-id": "/sync"})
-            self.assertEqual(store.sync_paths(OTHER), {"other-id": "/home/u/other"})
+            self.assertEqual(store.sync_paths(ACCOUNT), bucket["syncPaths"])
+            self.assertEqual(store.tresor_cache(ACCOUNT), bucket["tresorCache"])
+            self.assertEqual(store.synced_files(ACCOUNT), bucket["syncedFiles"])
             self.assertEqual(store.warnings, [])
-        data = self.read()
-        self.assertEqual(data["version"], 3)
-        self.assertEqual(data["accounts"][account_key(ACCOUNT)], {"syncPaths": {"folder-id": "/sync"}})
-        self.assert_retired(self.dir, original)
-        self.assertEqual(mode(self.file), 0o600)
+        self.assertEqual(self.read(), {"version": 3, "accounts": {account_key(ACCOUNT): bucket}})
+        self.assertEqual((mode(self.dir), mode(self.file)), (0o700, 0o600))
+        self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ["state.json", "state.lock"])
+        self.assertEqual(tree(self.old_dir), before)
 
-    def test_v2_migration_drops_file_history(self) -> None:
-        old = self.write_old(self.dir, self.v2())
-        original = old.read_text()
-        with StateStore() as store:
-            self.assertEqual(store.sync_paths(ACCOUNT), {"folder-id": "/sync"})
-        data = self.read()
-        self.assertEqual(
-            data, {"version": 3, "accounts": {account_key(ACCOUNT): {"syncPaths": {"folder-id": "/sync"}}}}
-        )
-        self.assertNotIn("activeFiles", json.dumps(data))
-        self.assertNotIn("completedFiles", json.dumps(data))
-        self.assert_retired(self.dir, original)
-
-    def test_empty_v2_still_writes_v3_before_retiring(self) -> None:
-        old = self.write_old(self.dir, {"version": 2, "accounts": {}})
-        original = old.read_text()
+    def test_old_v3_goes_through_the_normal_checks(self) -> None:
+        old = self.v3({"t1": "/home/u/a", "t2": "relative", "t3": 7})
+        old["accounts"]["junk"] = "text"
+        old["extra"] = True
+        self.write_old(self.old_dir, old, "state.json")
         with StateStore():
             pass
-        self.assertEqual(self.read(), {"version": 3, "accounts": {}})
-        self.assert_retired(self.dir, original)
+        self.assertEqual(self.read(), self.v3({"t1": "/home/u/a"}))
 
-    def test_legacy_dir_migration(self) -> None:
-        old = self.write_old(self.legacy_dir, self.v2())
-        original = old.read_text()
-        (self.legacy_dir / "unrelated.txt").write_text("keep")
+    def test_v1_and_v2_files_in_either_folder(self) -> None:
+        for shape in (self.v1(), self.v2()):
+            for directory in (self.old_dir, self.legacy_dir):
+                with self.subTest(version=shape["version"], directory=directory.name):
+                    old = self.write_old(directory, shape)
+                    self.write_old(directory, "", "sync-paths.lock")
+                    before = tree(directory)
+                    with StateStore() as store:
+                        self.assertEqual(store.warnings, [])
+                    self.assertEqual(self.read(), self.v3())  # no file history
+                    self.assertEqual(tree(directory), before)
+                    old.unlink()
+                    self.file.unlink()
+
+    def test_first_source_wins_and_others_add_what_is_missing(self) -> None:
+        self.write_old(self.old_dir, self.v3({"t": "/v3", "a": "/a"}), "state.json")
+        self.write_old(self.old_dir, {"version": 1, "accounts": {
+            account_key(ACCOUNT): {"t": "/v1", "b": "/b"}, account_key(OTHER): {"o": "/o"}}})
+        self.write_old(self.legacy_dir, self.v1({"b": "/legacy", "c": "/c"}))
         with StateStore() as store:
-            self.assertEqual(store.sync_paths(ACCOUNT), {"folder-id": "/sync"})
-        self.assertEqual(self.read()["accounts"][account_key(ACCOUNT)]["syncPaths"], {"folder-id": "/sync"})
-        self.assert_retired(self.legacy_dir, original)
-        self.assertEqual((self.legacy_dir / "unrelated.txt").read_text(), "keep")
+            self.assertEqual(store.sync_paths(ACCOUNT), {"t": "/v3", "a": "/a", "b": "/b", "c": "/c"})
+            self.assertEqual(store.sync_paths(OTHER), {"o": "/o"})
+            self.assertEqual(
+                [(w["code"], w["tresorId"], w["keptPath"], w["ignoredPath"], w["source"]) for w in store.warnings],
+                [("state.syncPathConflict", "t", "/v3", "/v1", str(self.old_dir / "sync-paths.json")),
+                 ("state.syncPathConflict", "b", "/b", "/legacy", str(self.legacy_dir / "sync-paths.json"))],
+            )
 
-    def test_both_dirs_are_merged_and_retired(self) -> None:
-        current = self.write_old(self.dir, {"version": 1, "accounts": {account_key(ACCOUNT): {"new": "/new", "t": "/cur"}}})
-        legacy = self.write_old(self.legacy_dir, {"version": 1, "accounts": {account_key(ACCOUNT): {"old": "/old", "t": "/leg"}}})
-        current_text, legacy_text = current.read_text(), legacy.read_text()
+    def test_nothing_to_take_over_writes_nothing(self) -> None:
+        self.write_old(self.old_dir, self.v1(), "sync-paths.json.migrated-20261220T000000Z")
         with StateStore() as store:
-            # This plugin's dir is merged first, so it wins over the legacy one.
-            self.assertEqual(store.sync_paths(ACCOUNT), {"new": "/new", "old": "/old", "t": "/cur"})
-            [warning] = store.warnings
-        self.assertEqual((warning["tresorId"], warning["keptPath"], warning["ignoredPath"]), ("t", "/cur", "/leg"))
-        self.assertEqual(Path(warning["source"]), self.backups(self.legacy_dir)[0])
-        self.assert_retired(self.dir, current_text)
-        self.assert_retired(self.legacy_dir, legacy_text)
+            self.assertEqual((store.sync_paths(ACCOUNT), store.warnings), ({}, []))
+        self.assertFalse(self.file.exists())
 
-    def test_broken_current_file_falls_back_to_legacy(self) -> None:
-        for content in ("{trunc", json.dumps({"version": 9, "accounts": {}}), "[" * 100000):
-            with self.subTest(content=content[:20]):
-                self.dir.mkdir(parents=True, exist_ok=True)
-                current = self.dir / "sync-paths.json"
-                current.write_text(content)
-                (self.dir / "sync-paths.lock").write_text("")
-                self.write_old(self.legacy_dir, self.v2())
-                with StateStore() as store:
-                    self.assertEqual(store.sync_paths(ACCOUNT), {"folder-id": "/sync"})
-                self.assertEqual(current.read_text(), content)  # broken file left alone
-                self.assertTrue((self.dir / "sync-paths.lock").exists())
-                self.assertFalse((self.legacy_dir / "sync-paths.json").exists())
-                for path in (current, self.file, *self.backups(self.legacy_dir)):
-                    path.unlink()
+    # only once
 
-    def test_legacy_paths_are_not_reimported_after_state_is_lost(self) -> None:
-        self.write_old(self.legacy_dir, self.v2())
+    def test_happens_only_once(self) -> None:
+        self.write_old(self.old_dir, self.v3(), "state.json")
         with StateStore() as store:
             store.remove_sync_path(ACCOUNT, "folder-id")
             store.save()
-        self.file.unlink()
+        # v1, still installed, goes on writing its own file.
+        self.write_old(self.old_dir, self.v2({"new": "/new"}))
         with StateStore() as store:
-            self.assertEqual(store.sync_paths(ACCOUNT), {})
+            self.assertEqual((store.sync_paths(ACCOUNT), store.warnings), ({}, []))
 
-    # the rule: never retire an old file whose entries aren't in v3
-
-    def test_corrupt_state_json_imports_old_file(self) -> None:
-        """Round-2 repro: the only copy of /P1 must survive both opens."""
-        contents = (
-            "{trunc",
-            json.dumps({"version": 4, "accounts": {}}),
-            json.dumps(["not", "v3"]),
-            "9" * 5000,
-        )
-        for content in contents:
-            with self.subTest(content=content[:20]):
-                self.dir.mkdir(parents=True, exist_ok=True)
-                self.file.write_text(content)
-                old = self.write_old(self.dir, {"version": 1, "accounts": {account_key(ACCOUNT): {"t1": "/P1"}}})
-                original = old.read_text()
-                with StateStore() as store:  # open 1
-                    self.assertEqual(store.sync_paths(ACCOUNT), {"t1": "/P1"})
-                    store.set_sync_path(OTHER, "t9", "/home/u/z")
-                    store.save()
-                with StateStore() as store:  # open 2
-                    self.assertEqual(store.sync_paths(ACCOUNT), {"t1": "/P1"})
-                self.assertEqual(self.read()["accounts"][account_key(ACCOUNT)]["syncPaths"], {"t1": "/P1"})
-                corrupt = list(self.dir.glob("state.json.corrupt-*"))
-                self.assertEqual([p.read_text() for p in corrupt], [content])
-                self.assert_retired(self.dir, original)
-                for path in (self.file, *corrupt, *self.backups(self.dir)):
-                    path.unlink()
-
-    def test_corrupt_state_json_is_kept_even_without_a_save(self) -> None:
-        self.dir.mkdir(parents=True)
-        self.file.write_text("{trunc")
-        self.write_old(self.dir, self.v1())
+    def test_an_empty_old_state_counts_too(self) -> None:
+        self.write_old(self.old_dir, {"version": 2, "accounts": {}})
         with StateStore():
-            pass  # the import itself writes v3, moving the bad file aside
-        self.assertEqual([p.read_text() for p in self.dir.glob("state.json.corrupt-*")], ["{trunc"])
-        self.assertEqual(self.read()["accounts"][account_key(ACCOUNT)]["syncPaths"], {"folder-id": "/sync"})
+            pass
+        self.assertEqual(self.read(), {"version": 3, "accounts": {}})
 
-    def test_downgrade_entries_are_merged_and_conflicts_reported(self) -> None:
-        self.save_v3({"T": "/OLD"})
-        # A downgraded v1.0.0 plugin then writes its own file (v2 shape).
-        old = self.write_old(self.dir, self.v2({"T": "/NEW", "U": "/U1"}))
-        original = old.read_text()
-        with StateStore() as store:
-            self.assertEqual(store.sync_paths(ACCOUNT), {"T": "/OLD", "U": "/U1"})
-            [warning] = store.warnings
-        self.assertEqual(warning["code"], "state.syncPathConflict")
-        self.assertEqual(warning["accountKey"], account_key(ACCOUNT))
-        self.assertEqual((warning["tresorId"], warning["keptPath"], warning["ignoredPath"]), ("T", "/OLD", "/NEW"))
-        self.assertEqual(self.read()["accounts"][account_key(ACCOUNT)]["syncPaths"], {"T": "/OLD", "U": "/U1"})
-        self.assert_retired(self.dir, original)
-        [backup] = self.backups(self.dir)
-        self.assertEqual(Path(warning["source"]), backup)  # /NEW is still on disk
-        self.assertIn("/NEW", backup.read_text())
+    def test_existing_state_is_never_replaced(self) -> None:
+        for content in (json.dumps(self.v3({"mine": "/mine"})), "{trunc", json.dumps({"version": 9, "accounts": {}})):
+            with self.subTest(content=content[:20]):
+                self.write_old(self.old_dir, self.v3(), "state.json")
+                self.write_old(self.dir, content, "state.json")
+                with StateStore() as store:
+                    self.assertNotIn("folder-id", store.sync_paths(ACCOUNT))
+                self.assertEqual(self.file.read_text(), content)
 
-    def test_downgrade_in_v1_shape_too(self) -> None:
-        self.save_v3({"T": "/OLD"})
-        self.write_old(self.dir, {"version": 1, "accounts": {account_key(ACCOUNT): {"T": "/NEW", "U": "/U1"}}})
-        with StateStore() as store:
-            self.assertEqual(store.sync_paths(ACCOUNT), {"T": "/OLD", "U": "/U1"})
-            self.assertEqual([w["ignoredPath"] for w in store.warnings], ["/NEW"])
-
-    def test_old_file_already_contained_is_retired_without_rewrite(self) -> None:
-        self.save_v3({"folder-id": "/sync"})
-        inode = os.stat(self.file).st_ino
-        old = self.write_old(self.dir, self.v2())
-        original = old.read_text()
-        with StateStore() as store:
-            self.assertEqual(store.warnings, [])
-        self.assertEqual(os.stat(self.file).st_ino, inode)  # nothing new to write
-        self.assert_retired(self.dir, original)
-
-    def test_legacy_file_beside_v3_is_merged_then_retired(self) -> None:
-        self.save_v3({"t1": "/home/u/a"})
-        legacy = self.write_old(self.legacy_dir, self.v2())
-        original = legacy.read_text()
-        with StateStore() as store:
-            self.assertEqual(store.sync_paths(ACCOUNT), {"t1": "/home/u/a", "folder-id": "/sync"})
-        self.assertEqual(
-            self.read()["accounts"][account_key(ACCOUNT)]["syncPaths"],
-            {"t1": "/home/u/a", "folder-id": "/sync"},
-        )
-        self.assert_retired(self.legacy_dir, original)
-
-    def test_backups_never_overwrite_each_other(self) -> None:
-        with mock.patch.object(state, "datetime") as fake_datetime:
-            fake_datetime.now.return_value.strftime.return_value = "20261219T000000Z"
-            texts = []
-            for index in range(3):
-                old = self.write_old(self.dir, {"version": 1, "accounts": {account_key(ACCOUNT): {f"t{index}": f"/p{index}"}}})
-                texts.append(old.read_text())
+    def test_failed_write_is_retried_on_the_next_open(self) -> None:
+        self.write_old(self.old_dir, self.v3(), "state.json")
+        before = tree(self.old_dir)
+        with mock.patch.object(state, "atomic_write", side_effect=OSError(13, "Permission denied")):
+            with self.assertRaises(StateUnavailable) as caught:
                 with StateStore():
                     pass
-        backups = self.backups(self.dir)
-        self.assertEqual(
-            [p.name for p in backups],
-            [
-                "sync-paths.json.migrated-20261219T000000Z",
-                "sync-paths.json.migrated-20261219T000000Z-1",
-                "sync-paths.json.migrated-20261219T000000Z-2",
-            ],
-        )
-        self.assertEqual(sorted(p.read_text() for p in backups), sorted(texts))
+        self.assertEqual(caught.exception.code, "plugin.stateWriteFailed")
+        self.assertFalse(self.file.exists())
+        with StateStore():
+            pass
+        self.assertEqual(self.saved_paths(), {"folder-id": "/sync"})
+        self.assertEqual(tree(self.old_dir), before)
+
+    # broken and unsafe sources
+
+    def test_broken_old_state_starts_empty_and_says_so_once(self) -> None:
+        for content in ("{trunc", json.dumps({"version": 9, "accounts": {}}), "[" * 100000, "9" * 5000, "[]", ""):
+            for name in ("state.json", "sync-paths.json"):
+                with self.subTest(content=content[:20], name=name):
+                    old = self.write_old(self.old_dir, content, name)
+                    before = tree(self.old_dir)
+                    with StateStore() as store:
+                        self.assertEqual(store.sync_paths(ACCOUNT), {})
+                        self.assertEqual(self.codes(store), [("state.oldStateUnreadable", f"mspori.tresorit/{name}")])
+                    self.assertEqual(self.read(), {"version": 3, "accounts": {}})
+                    with StateStore() as store:
+                        self.assertEqual(store.warnings, [])
+                    self.assertEqual(tree(self.old_dir), before)
+                    old.unlink()
+                    self.file.unlink()
+
+    def test_broken_v3_falls_back_to_the_older_files(self) -> None:
+        self.write_old(self.old_dir, "{trunc", "state.json")
+        self.write_old(self.old_dir, self.v2())
+        self.write_old(self.legacy_dir, self.v1({"leg": "/leg"}))
         with StateStore() as store:
-            self.assertEqual(store.sync_paths(ACCOUNT), {"t0": "/p0", "t1": "/p1", "t2": "/p2"})
+            self.assertEqual(store.sync_paths(ACCOUNT), {"folder-id": "/sync", "leg": "/leg"})
+            self.assertEqual(self.codes(store), [("state.oldStateUnreadable", "mspori.tresorit/state.json")])
 
-    def test_existing_backup_name_is_not_overwritten(self) -> None:
-        with mock.patch.object(state, "datetime") as fake_datetime:
-            fake_datetime.now.return_value.strftime.return_value = "20261219T000000Z"
-            self.dir.mkdir(parents=True)
-            squatter = self.dir / "sync-paths.json.migrated-20261219T000000Z"
-            squatter.write_text("someone else's")
-            self.write_old(self.dir, self.v1())
-            with StateStore():
-                pass
-        self.assertEqual(squatter.read_text(), "someone else's")
-        self.assertTrue((self.dir / "sync-paths.json.migrated-20261219T000000Z-1").exists())
+    @unittest.skipIf(os.geteuid() == 0, "root reads everything")
+    def test_unreadable_file_or_folder(self) -> None:
+        for target in ("file", "folder"):
+            with self.subTest(target=target):
+                path = self.write_old(self.old_dir, self.v3(), "state.json")
+                locked = path if target == "file" else self.old_dir
+                normal = mode(locked)
+                os.chmod(locked, 0)
+                try:
+                    with StateStore() as store:
+                        self.assertEqual(store.sync_paths(ACCOUNT), {})
+                        self.assertIn(("state.oldStateUnreadable", "mspori.tresorit/state.json"), self.codes(store))
+                finally:
+                    os.chmod(locked, normal)
+                self.file.unlink()
 
-    def test_failed_rename_leaves_file_for_next_time(self) -> None:
-        old = self.write_old(self.dir, self.v2())
-        with mock.patch.object(state.os, "link", side_effect=OSError(1, "Operation not permitted")):
-            with StateStore() as store:
-                self.assertEqual(store.sync_paths(ACCOUNT), {"folder-id": "/sync"})
-        self.assertTrue(old.exists())
-        self.assertTrue((self.dir / "sync-paths.lock").exists())
-        with StateStore():
-            pass
-        self.assertFalse(old.exists())
-        self.assertEqual(len(self.backups(self.dir)), 1)
-
-    def test_old_files_kept_until_successful_write(self) -> None:
-        for setup in ("missing", "corrupt", "v3"):
-            with self.subTest(state_json=setup):
-                if setup == "v3":
-                    self.save_v3({"t1": "/home/u/a"})
-                elif setup == "corrupt":
-                    self.dir.mkdir(parents=True, exist_ok=True)
-                    self.file.write_text("{trunc")
-                old = self.write_old(self.dir, self.v2())
-                with mock.patch.object(state, "atomic_write", side_effect=OSError(13, "Permission denied")):
-                    with self.assertRaises(StateUnavailable) as caught:
-                        with StateStore():
-                            pass
-                self.assertEqual(caught.exception.code, "plugin.stateWriteFailed")
-                self.assertTrue(old.exists())
-                self.assertTrue((self.dir / "sync-paths.lock").exists())
-                self.assertEqual(self.backups(self.dir), [])
-                with StateStore() as store:  # retried on the next use
-                    self.assertEqual(store.sync_paths(ACCOUNT)["folder-id"], "/sync")
-                self.assertFalse(old.exists())
-                for path in (self.file, *self.dir.glob("state.json.corrupt-*"), *self.backups(self.dir)):
-                    path.unlink()
-
-    # files that are left alone
-
-    def test_unknown_old_file_beside_v3_is_left_alone(self) -> None:
-        self.save_v3({"t1": "/home/u/a"})
-        self.dir.joinpath("sync-paths.json").write_text('{"version": 9, "accounts": {}}')
-        with StateStore():
-            pass
-        self.assertTrue(self.dir.joinpath("sync-paths.json").exists())
-
-    def test_unknown_version_starts_empty_and_leaves_old_file(self) -> None:
-        for content in (json.dumps({"version": 7, "accounts": {}}), "{broken"):
-            with self.subTest(content=content):
-                self.dir.mkdir(parents=True, exist_ok=True)
-                old = self.dir / "sync-paths.json"
-                old.write_text(content)
-                (self.dir / "sync-paths.lock").write_text("")
+    def test_symlinks_are_not_followed(self) -> None:
+        real = self.root / "real"
+        self.write_old(real, self.v3(), "state.json")
+        self.write_old(real, self.v2())
+        for name in ("state.json", "sync-paths.json"):
+            with self.subTest(link=name):
+                self.old_dir.mkdir(parents=True)
+                (self.old_dir / name).symlink_to(real / name)
                 with StateStore() as store:
                     self.assertEqual(store.sync_paths(ACCOUNT), {})
-                self.assertEqual(old.read_text(), content)
-                self.assertTrue((self.dir / "sync-paths.lock").exists())
-                self.assertFalse(self.file.exists())
-                old.unlink()
+                    self.assertEqual(self.codes(store), [("state.oldStateUnreadable", f"mspori.tresorit/{name}")])
+                (self.old_dir / name).unlink()
+                self.old_dir.rmdir()
+                self.file.unlink()
+        for directory in (self.old_dir, self.legacy_dir):
+            with self.subTest(link=directory.name):
+                directory.symlink_to(real)
+                with StateStore() as store:
+                    self.assertEqual(store.sync_paths(ACCOUNT), {})
+                    self.assertIn(("state.oldStateUnreadable", f"{directory.name}/sync-paths.json"), self.codes(store))
+                directory.unlink()
+                self.file.unlink()
 
-    def test_symlinked_old_file_is_not_migrated(self) -> None:
-        self.dir.mkdir(parents=True)
-        target = self.root / "v1.json"
-        target.write_text(json.dumps(self.v1()))
-        (self.dir / "sync-paths.json").symlink_to(target)
-        with StateStore() as store:
-            self.assertEqual(store.sync_paths(ACCOUNT), {})
-        self.assertTrue((self.dir / "sync-paths.json").is_symlink())
-        self.assertTrue(target.exists())
-
-    def test_symlinked_legacy_dir_is_not_migrated(self) -> None:
-        target = self.root / "real-legacy"
-        self.write_old(target, self.v2())
-        self.legacy_dir.parent.mkdir(parents=True, exist_ok=True)
-        self.legacy_dir.symlink_to(target)
-        with StateStore() as store:
-            self.assertEqual(store.sync_paths(ACCOUNT), {})
-        self.assertTrue((target / "sync-paths.json").exists())
-        self.assertTrue((target / "sync-paths.lock").exists())
-        self.assertEqual(self.backups(target), [])
+    def test_folder_or_fifo_in_place_of_the_old_file(self) -> None:
+        for make in (os.mkdir, os.mkfifo):
+            with self.subTest(make=make.__name__):
+                self.old_dir.mkdir(parents=True, exist_ok=True)
+                path = self.old_dir / "state.json"
+                make(path)
+                with StateStore() as store:
+                    self.assertEqual(self.codes(store), [("state.oldStateUnreadable", "mspori.tresorit/state.json")])
+                os.rmdir(path) if make is os.mkdir else path.unlink()
+                self.file.unlink()
 
     # shared readers
 
-    def test_shared_reader_merges_in_memory_only(self) -> None:
-        self.save_v3({"T": "/OLD"})
-        old = self.write_old(self.dir, self.v2({"T": "/NEW", "U": "/U1"}))
-        legacy = self.write_old(self.legacy_dir, self.v2())
-        before = self.file.read_text()
-        with StateStore(shared=True) as store:
-            self.assertEqual(store.sync_paths(ACCOUNT), {"T": "/OLD", "U": "/U1", "folder-id": "/sync"})
-            self.assertEqual(len(store.warnings), 1)
-            with self.assertRaises(RuntimeError):
-                store.save()
-        self.assertTrue(old.exists())
-        self.assertTrue(legacy.exists())
-        self.assertEqual(self.file.read_text(), before)
-
-    def test_shared_reader_falls_back_to_legacy_in_memory(self) -> None:
-        self.dir.mkdir(parents=True)
-        (self.dir / "sync-paths.json").write_text("{trunc")
-        self.write_old(self.legacy_dir, self.v2())
+    def test_shared_reader_takes_over_in_memory_only(self) -> None:
+        self.write_old(self.old_dir, self.v3(), "state.json")
         with StateStore(shared=True) as store:
             self.assertEqual(store.sync_paths(ACCOUNT), {"folder-id": "/sync"})
-        self.assertTrue((self.legacy_dir / "sync-paths.json").exists())
+            with self.assertRaises(RuntimeError):
+                store.save()
         self.assertFalse(self.file.exists())
+        with StateStore():
+            pass
+        self.assertEqual(self.saved_paths(), {"folder-id": "/sync"})
 
 
 HOLDER = """
@@ -794,6 +708,24 @@ class ConcurrencyTests(StateTestCase):
             paths = store.sync_paths(ACCOUNT)
         self.assertEqual(len(paths), 2 * count)
         self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ["state.json", "state.lock"])
+
+    def test_helpers_starting_together_take_over_once(self) -> None:
+        old = {"version": 3, "accounts": {account_key(ACCOUNT): {"syncPaths": {"old": "/old"}}}}
+        path = self.write_old(self.old_dir, old, "state.json")
+        original = path.read_text()
+        env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+        names = [f"w{index}" for index in range(6)]
+        workers = [
+            subprocess.Popen([sys.executable, "-c", WORKER, name, "3"], cwd=REPO, env=env, stderr=subprocess.PIPE, text=True)
+            for name in names
+        ]
+        for worker in workers:
+            _, errors = worker.communicate(timeout=60)
+            self.assertEqual(worker.returncode, 0, errors)
+        expected = {"old": "/old"} | {f"{name}-{i}": f"/home/u/{name}/{i}" for name in names for i in range(3)}
+        with StateStore() as store:
+            self.assertEqual(store.sync_paths(ACCOUNT), expected)
+        self.assertEqual(path.read_text(), original)
 
     def test_shared_readers_wait_for_writer(self) -> None:
         import fcntl

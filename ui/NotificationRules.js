@@ -23,7 +23,9 @@ var KEYS = {
 // nf-md-alert, nf-md-logout
 var GLYPHS = { syncErrors: "\u{F0026}", restricted: "\u{F0026}", signedOut: "\u{F0343}" }
 
-var OPEN_EXEC = ["omarchy-shell", "mspori.tresorit", "open"]
+// The plugin id (manifest.json), which is also Panel.qml's IPC target.
+var PLUGIN_ID = "io.github.mspori.tresorit"
+var OPEN_EXEC = ["omarchy-shell", PLUGIN_ID, "open"]
 
 function isRestricted(text) {
   var value = String(text || "").trim()

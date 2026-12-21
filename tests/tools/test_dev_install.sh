@@ -36,15 +36,16 @@ REPO="$BASE/repo"; clone "$REPO"
 mkdir -p "$REPO/node_modules/x" "$REPO/tresorit_helper/__pycache__"
 echo junk > "$REPO/node_modules/x/a.js"; echo junk > "$REPO/junk.txt"; echo c > "$REPO/tresorit_helper/__pycache__/m.pyc"
 
-# The made-up v1 plugin, kept pristine for comparisons.
+# The made-up installed plugin, kept pristine for comparisons. It has today's
+# id; the section "the old id" below installs over one with the old id.
 V1="$BASE/v1"
 mkdir -p "$V1/.git/objects"
-printf '{"id":"mspori.tresorit","version":"1.0.0"}\n' > "$V1/manifest.json"
+printf '{"id":"io.github.mspori.tresorit","version":"1.0.0"}\n' > "$V1/manifest.json"
 echo 'v1 panel' > "$V1/Panel.qml"; echo 'v1 status' > "$V1/status.py"; echo 'v1 icon' > "$V1/TresoritIcon.qml"
 echo 'ref: refs/heads/main' > "$V1/.git/HEAD"; echo obj > "$V1/.git/objects/x"; chmod 444 "$V1/.git/objects/x"
 
 # An mv shim: does the real rename, then (once, at the chosen call) signals the
-# script or reports failure. SHIM_AT: exchange | first | second.
+# script or reports failure. SHIM_AT: exchange | first | second | other.
 # SHIM_MODE: signal (sends each signal in SHIM_SIGS to the script) | fail |
 # failall (fail, and every later mv does nothing).
 mkdir -p "$BASE/shim"
@@ -57,7 +58,8 @@ hit=0
 case "$SHIM_AT" in
   exchange) [[ " $* " == *" --exchange "* ]] && hit=1 ;;
   first) [[ $dst == */previous ]] && hit=1 ;;
-  second) [[ $src == */next && $dst == */plugins/mspori.tresorit ]] && hit=1 ;;
+  second) [[ $src == */next && $dst == */plugins/io.github.mspori.tresorit ]] && hit=1 ;;
+  other) [[ $dst == */other-id ]] && hit=1 ;;
 esac
 if ((hit)) && [[ ! -e $SHIM_MARK ]]; then
   : > "$SHIM_MARK"
@@ -73,17 +75,17 @@ chmod +x "$BASE/shim/mv"
 mkhome() {
   local h
   h="$(mktemp -d "$BASE/home.XXXX")$1"
-  mkdir -p "$h/.config/omarchy/plugins" "$h/.local/state/omarchy/mspori.tresorit" "$h/.local/share"
-  cp -a "$V1" "$h/.config/omarchy/plugins/mspori.tresorit"; chmod 755 "$h/.config/omarchy/plugins/mspori.tresorit"
-  echo '{"version":3}' > "$h/.local/state/omarchy/mspori.tresorit/state.json"
-  echo bak > "$h/.local/state/omarchy/mspori.tresorit/sync-paths.json.migrated-20261220T000000Z"
+  mkdir -p "$h/.config/omarchy/plugins" "$h/.local/state/omarchy/io.github.mspori.tresorit" "$h/.local/share"
+  cp -a "$V1" "$h/.config/omarchy/plugins/io.github.mspori.tresorit"; chmod 755 "$h/.config/omarchy/plugins/io.github.mspori.tresorit"
+  echo '{"version":3}' > "$h/.local/state/omarchy/io.github.mspori.tresorit/state.json"
+  echo bak > "$h/.local/state/omarchy/io.github.mspori.tresorit/sync-paths.json.migrated-20261220T000000Z"
   echo '{}' > "$h/.config/omarchy/shell.json"
   printf '%s\n' "$h"
 }
 treehash() { (cd "$1" && find . -printf '%p %y %m %s %l\n' | LC_ALL=C sort; find . -type f -exec sha256sum {} + | LC_ALL=C sort) | sha256sum; }
 statehash() { { treehash "$1/.local/state"; sha256sum < "$1/.config/omarchy/shell.json"; } | sha256sum; }
-P_of() { printf '%s' "$1/.config/omarchy/plugins/mspori.tresorit"; }
-BR_of() { printf '%s' "$1/.local/share/mspori.tresorit-dev-backups"; }
+P_of() { printf '%s' "$1/.config/omarchy/plugins/io.github.mspori.tresorit"; }
+BR_of() { printf '%s' "$1/.local/share/io.github.mspori.tresorit-dev-backups"; }
 # runenv HOME [VAR=VALUE…] -- ARGS…: the script in a clean environment.
 runenv() {
   local h="$1" extra=(); shift
@@ -93,7 +95,7 @@ runenv() {
 }
 run() { local h="$1"; shift; runenv "$h" -- "$@"; }
 runcmd() { env -i PATH="$SYS_PATH" HOME="$1" XDG_DATA_HOME="$1/.local/share" XDG_CONFIG_HOME="$1/.config" TMPDIR="$BASE/tmp" bash -c "$2"; }
-stages() { find "$1/.config/omarchy" -maxdepth 1 -name '.mspori.tresorit-dev-install.*'; }
+stages() { find "$1/.config/omarchy" -maxdepth 1 -name '.io.github.mspori.tresorit-dev-install.*'; }
 stages_left() { stages "$1" | wc -l; }
 expected_list() { (cd "$1" && git ls-files | grep -v -E '^(tests|tools|docs|\.plans)/' | LC_ALL=C sort); }
 installed_list() { (cd "$1" && find . -path ./.git -prune -o ! -type d -printf '%P\n' | LC_ALL=C sort); }
@@ -120,7 +122,7 @@ check "backup and restore command printed again at the end" "[[ \$(printf '%s\n'
 check "output says to restart the shell, never claims it is live" "printf '%s\n' \"\$out\" | grep -qx 'Next: *Run \`omarchy restart shell\` to load it\. Until then the bar runs the old version\.' && [[ \"\$out\" != *'live now'* && \"\$out\" != *'reloadPlugins'* ]]"
 check "help says a restart is needed" "out2=\"\$(run \"\$H\" --help)\" && [[ \"\$out2\" == *'omarchy restart shell'* && \"\$out2\" == *'This script never restarts or reloads anything'* && \"\$out2\" == *'DEV_INSTALL_NO_EXCHANGE'* && \"\$out2\" != *'set -euo'* && \"\$out2\" != *'live now'* ]]"
 check "clean worktree: final line names the commit only" "[[ \"\$out\" == *\"from \$COMMIT (\"* && \"\$out\" != *uncommitted* ]]"
-check "backup under the made-up data folder" "[[ \"\$B1\" == \"\$(BR_of \"\$H\")/mspori.tresorit-\"*-before-dev-install ]]"
+check "backup under the made-up data folder" "[[ \"\$B1\" == \"\$(BR_of \"\$H\")/io.github.mspori.tresorit-\"*-before-dev-install ]]"
 check "backup is exactly v1 incl .git" "diff -r \"\$V1\" \"\$B1\" >/dev/null"
 check "backup folder mode 0700 after the copy" "[[ \$(stat -c %a \"\$B1\") == 700 && \$(stat -c %a \"\$(BR_of \"\$H\")\") == 700 ]]"
 check "installed exactly the tracked plugin files" "is_v2 \"\$P\""
@@ -166,7 +168,7 @@ REPO5="$BASE/repo5"; clone "$REPO5"; rm "$REPO5/Model.js"
 H="$(mkhome "")"; P="$(P_of "$H")"
 out="$(run "$H" "$REPO5" 2>&1)"; rc=$?
 check "tracked file missing in the worktree: refused, nothing left behind" "[[ $rc != 0 && \"\$out\" == *'tracked files are missing'* && \"\$out\" == *Model.js* ]] && diff -r \"\$V1\" \"\$P\" >/dev/null && [[ \$(stages_left \"\$H\") == 0 && ! -e \"\$(BR_of \"\$H\")\" ]]"
-REPO6="$BASE/repo6"; clone "$REPO6"; sed -i 's/"id": *"mspori.tresorit"/"id": "someone.else"/' "$REPO6/manifest.json"
+REPO6="$BASE/repo6"; clone "$REPO6"; sed -i 's/"id": *"io.github.mspori.tresorit"/"id": "someone.else"/' "$REPO6/manifest.json"
 H="$(mkhome "")"; P="$(P_of "$H")"
 out="$(run "$H" "$REPO6" 2>&1)"; rc=$?
 check "worktree with another manifest id: refused, nothing left behind" "grep -q someone.else \"\$REPO6/manifest.json\" && [[ $rc != 0 && \"\$out\" == *'no manifest.json with id'* && ! -e \"\$(BR_of \"\$H\")\" ]] && diff -r \"\$V1\" \"\$P\" >/dev/null"
@@ -194,11 +196,11 @@ sleep 0.3
 out="$(run "$H" "$REPO" 2>&1)"; rc=$?
 check "second run while one holds the lock: refused, plugin unchanged" "[[ $rc != 0 && \"\$out\" == *'another dev-install run'* ]] && diff -r \"\$V1\" \"\$P\" >/dev/null"
 wait "$lockpid"
-mkdir -p "$H/.config/omarchy/.mspori.tresorit-dev-install.left/next"; cp "$V1/manifest.json" "$H/.config/omarchy/.mspori.tresorit-dev-install.left/next/"
+mkdir -p "$H/.config/omarchy/.io.github.mspori.tresorit-dev-install.left/next"; cp "$V1/manifest.json" "$H/.config/omarchy/.io.github.mspori.tresorit-dev-install.left/next/"
 for args in "$REPO" "--dry-run $REPO"; do
   # shellcheck disable=SC2086
   out="$(run "$H" $args 2>&1)"; rc=$?
-  check "leftover staging folder ($args): stops, explains, keeps it" "[[ $rc != 0 && \"\$out\" == *'left a staging folder'* && \"\$out\" == *'may hold the previous plugin'* && -f \"\$H/.config/omarchy/.mspori.tresorit-dev-install.left/next/manifest.json\" ]] && diff -r \"\$V1\" \"\$P\" >/dev/null"
+  check "leftover staging folder ($args): stops, explains, keeps it" "[[ $rc != 0 && \"\$out\" == *'left a staging folder'* && \"\$out\" == *'may hold the previous plugin'* && -f \"\$H/.config/omarchy/.io.github.mspori.tresorit-dev-install.left/next/manifest.json\" ]] && diff -r \"\$V1\" \"\$P\" >/dev/null"
 done
 
 # --- partial backups ---------------------------------------------------------------
@@ -299,6 +301,98 @@ for spec in "exchange:" "first:1" "second:1"; do
   check "$at: following the printed steps brings v1 back" "[[ $rc == 0 && \$(stages_left \"\$H\") == 0 ]] && diff -r \"\$V1\" \"\$P\" >/dev/null && [[ \$(run \"\$H\" --list | grep -c kept-staging) == 0 ]]"
 done
 
+# --- the old id (mspori.tresorit) ---------------------------------------------
+OLD_ID="mspori.tresorit"; NEW_ID="io.github.mspori.tresorit"
+VOLD="$BASE/vold"; cp -a "$V1" "$VOLD"; printf '{"id":"%s","version":"2.0.0"}\n' "$OLD_ID" > "$VOLD/manifest.json"
+O_of() { printf '%s' "$1/.config/omarchy/plugins/$OLD_ID"; }
+OBR_of() { printf '%s' "$1/.local/share/$OLD_ID-dev-backups"; }
+# A home with the plugin under the old id, and its state; "both" keeps the new one too.
+mkoldhome() {
+  local h; h="$(mkhome "")"
+  [[ ${1:-} == both ]] || rm -rf "$(P_of "$h")"
+  cp -a "$VOLD" "$(O_of "$h")"
+  mkdir -p "$h/.local/state/omarchy/$OLD_ID"; echo '{"version":3}' > "$h/.local/state/omarchy/$OLD_ID/state.json"
+  printf '%s\n' "$h"
+}
+only_old() { diff -r "$VOLD" "$(O_of "$1")" >/dev/null && [[ ! -e $(P_of "$1") && $(stages_left "$1") == 0 ]]; }
+only_new() { is_v2 "$(P_of "$1")" && [[ ! -e $(O_of "$1") && $(stages_left "$1") == 0 ]]; }
+
+H="$(mkoldhome)"; h0="$(treehash "$H")"; S0="$(statehash "$H")"
+out="$(run "$H" --dry-run "$REPO" 2>&1)"; rc=$?
+check "old id, dry run: shows the backup, the removal and the bar commands" "[[ $rc == 0 && \"\$out\" == *\"back up \$(O_of \"\$H\")\"* && \"\$out\" == *\"take out \$(O_of \"\$H\")\"* && \"\$out\" == *\"omarchy bar put \$NEW_ID --section right\"* && \"\$out\" == *\"omarchy plugin disable \$OLD_ID\"* ]]"
+check "old id, dry run: changes nothing (whole home)" "[[ \$(treehash \"\$H\") == \"\$h0\" ]]"
+out="$(run "$H" "$REPO" 2>&1)"; rc=$?; B="$(backup_line "$out")"; G="$(goback_line "$out")"
+check "old id: new one installed, old one gone, no stage left" "[[ $rc == 0 ]] && only_new \"\$H\""
+check "old id: backed up under its own id, incl .git" "[[ \"\$B\" == \"\$(BR_of \"\$H\")/\$OLD_ID-\"*-before-dev-install ]] && diff -r \"\$VOLD\" \"\$B\" >/dev/null"
+check "old id: .git carried over" "diff -r \"\$VOLD/.git\" \"\$(P_of \"\$H\")/.git\" >/dev/null"
+check "old id: closing message has the exact bar commands" "printf '%s\n' \"\$out\" | grep -qx \" *omarchy bar put \$NEW_ID --section right\" && printf '%s\n' \"\$out\" | grep -qx \" *omarchy plugin disable \$OLD_ID\""
+check "old id: state folders and shell.json untouched" "[[ \$(statehash \"\$H\") == \"\$S0\" ]]"
+check "old id: --list shows the backup" "grep -Fxq \"\$B\" <<<\"\$(run \"\$H\" --list)\""
+out="$(runcmd "$H" "$G" 2>&1)"; rc=$?; B2="$(backup_line "$out")"
+check "old id: printed restore command brings it back and takes the new one out" "[[ $rc == 0 ]] && only_old \"\$H\""
+check "old id: restore backed up the new one and prints the reverse commands" "[[ \"\$B2\" == */\$NEW_ID-*-before-restore && -f \"\$B2/helper.py\" ]] && printf '%s\n' \"\$out\" | grep -qx \" *omarchy bar put \$OLD_ID --section right\" && printf '%s\n' \"\$out\" | grep -qx \" *omarchy plugin disable \$NEW_ID\""
+out="$(run "$H" --restore "$B2" 2>&1)"; rc=$?
+check "old id: restoring the new one's backup switches again" "[[ $rc == 0 ]] && only_new \"\$H\""
+out="$(run "$H" "$REPO" 2>&1)"; rc=$?
+check "after the switch a normal install says nothing about ids" "[[ $rc == 0 && \"\$out\" != *'omarchy bar put'* && \"\$out\" != *Removes* ]] && only_new \"\$H\""
+
+H="$(mkoldhome)"; mkdir -p "$(OBR_of "$H")"; EB="$(OBR_of "$H")/$OLD_ID-20261220T000000Z-before-dev-install"; cp -a "$VOLD" "$EB"
+cp -a "$VOLD" "$(OBR_of "$H")/$OLD_ID-x.partial"
+run "$H" "$REPO" >/dev/null 2>&1; eb0="$(treehash "$(OBR_of "$H")")"
+check "backups from before the id change are listed, .partial ones not" "l=\"\$(run \"\$H\" --list)\" && grep -Fxq \"\$EB\" <<<\"\$l\" && ! grep -q partial <<<\"\$l\""
+out="$(run "$H" --restore "$EB" 2>&1)"; rc=$?
+check "backups from before the id change can be restored; that folder is only read" "[[ $rc == 0 && \$(treehash \"\$(OBR_of \"\$H\")\") == \"\$eb0\" ]] && only_old \"\$H\""
+out="$(run "$H" --restore "$(OBR_of "$H")/$OLD_ID-x.partial" 2>&1)"; rc=$?
+check "old backup folder: .partial refused" "[[ $rc != 0 && \"\$out\" == *'incomplete backup'* ]]"
+mv "$(OBR_of "$H")" "$H/moved-backups"; ln -s "$H/moved-backups" "$(OBR_of "$H")"
+out="$(run "$H" --restore "$EB" 2>&1)"; rc=$?
+check "old backup folder is a symlink: refused and not listed" "[[ $rc != 0 && \"\$out\" == *'directly inside'* ]] && ! run \"\$H\" --list | grep -Fq \"\$(OBR_of \"\$H\")\" && only_old \"\$H\""
+
+H="$(mkoldhome both)"
+out="$(run "$H" "$REPO" 2>&1)"; rc=$?; B="$(backup_line "$out")"; A="$(printf '%s\n' "$out" | sed -n 's/^Also: *//p' | head -1)"
+check "both ids installed: both backed up, only the new one left" "[[ $rc == 0 ]] && diff -r \"\$V1\" \"\$B\" >/dev/null && diff -r \"\$VOLD\" \"\$A\" >/dev/null && only_new \"\$H\""
+
+# Failures and signals around the switch: always back to how it was.
+for both in "" both; do
+  same() { if [[ -n $both ]]; then diff -r "$VOLD" "$(O_of "$H")" >/dev/null && diff -r "$V1" "$(P_of "$H")" >/dev/null && [[ $(stages_left "$H") == 0 ]]; else only_old "$H"; fi; }
+  for noex in "" 1; do
+    for at in staged swapped; do
+      H="$(mkoldhome $both)"
+      msg='plugin folder was not changed'; [[ $at == swapped ]] && msg='previous plugin folder was put back'
+      out="$(runenv "$H" DEV_INSTALL_TEST_TERM_AT="$at" DEV_INSTALL_NO_EXCHANGE="$noex" -- "$REPO" 2>&1)"; rc=$?
+      check "old id${both:+ and new}: TERM at $at${noex:+ (two renames)}: as before, says '$msg'" "[[ $rc != 0 && \"\$out\" == *'$msg'* ]] && same"
+    done
+    H="$(mkoldhome $both)"
+    out="$(shimrun "$H" other fail "$noex" "$REPO" 2>&1)"; rc=$?
+    check "old id${both:+ and new}: taking it out reported failed${noex:+ (two renames)}: as before" "[[ $rc != 0 && -e \"\$H/.shim-mark\" && \"\$out\" == *'was put back'* ]] && same"
+    H="$(mkoldhome $both)"
+    out="$(SHIM_SIGS="HUP INT TERM" shimrun "$H" other signal "$noex" "$REPO" 2>&1)"; rc=$?
+    check "old id${both:+ and new}: signals while taking it out${noex:+ (two renames)}: ignored, install completes" "[[ $rc == 0 && -e \"\$H/.shim-mark\" ]] && only_new \"\$H\""
+  done
+done
+H="$(mkoldhome)"
+out="$(shimrun "$H" other failall "" "$REPO" 2>&1)"; rc=$?
+old_at="$(printf '%s\n' "$out" | grep -A1 'NOT IN PLACE' | tail -1 | sed 's/^dev-install: *//')"
+check "old id: taken out, then no more renames: stage kept with it inside" "[[ $rc != 0 && \$(stages_left \"\$H\") == 1 && \"\$out\" == *\"It belongs at \$(O_of \"\$H\")\"* ]] && diff -r \"\$VOLD\" \"\$old_at\" >/dev/null"
+mvcmd="$(printf '%s\n' "$out" | grep -A1 '2. Move the staging folder' | tail -1 | sed 's/^dev-install: *//')"
+rcmd="$(printf '%s\n' "$out" | grep -A1 '3. Then put the backup' | tail -1 | sed 's/^dev-install: *//')"
+out="$(runcmd "$H" "$mvcmd && $rcmd" 2>&1)"; rc=$?
+check "old id: following the printed steps brings it back" "[[ $rc == 0 ]] && only_old \"\$H\""
+H="$(mkoldhome)"
+out="$(shimrun "$H" second failall "" "$REPO" 2>&1)"; rc=$?
+check "old id: new one in, then no more renames: old one intact, says both are installed" "[[ $rc != 0 && \"\$out\" == *'could not be taken out again'* && \"\$out\" == *'is installed too'* ]] && diff -r \"\$VOLD\" \"\$(O_of \"\$H\")\" >/dev/null"
+
+# Refusals.
+H="$(mkoldhome)"; mv "$(O_of "$H")" "$H/linked"; ln -s "$H/linked" "$(O_of "$H")"; h0="$(treehash "$H")"
+out="$(run "$H" "$REPO" 2>&1)"; rc=$?
+check "old id is a symlink: refused, nothing changed" "[[ $rc != 0 && \"\$out\" == *symlink* && \$(treehash \"\$H\") == \"\$h0\" ]]"
+H="$(mkoldhome both)"; printf '{"id":"someone.else"}\n' > "$(O_of "$H")/manifest.json"; h0="$(treehash "$H")"
+out="$(run "$H" "$REPO" 2>&1)"; rc=$?
+check "old id's folder holds another plugin: refused, nothing changed" "[[ $rc != 0 && \"\$out\" == *'no manifest.json with id'* && \$(treehash \"\$H\") == \"\$h0\" ]]"
+H="$(mkoldhome)"; mkdir -p "$H/.config/omarchy/.$OLD_ID-dev-install.left/previous"; h0="$(treehash "$H")"
+out="$(run "$H" "$REPO" 2>&1)"; rc=$?
+check "staging folder left by the script before the id change: stops" "[[ $rc != 0 && \"\$out\" == *'left a staging folder'* && \$(treehash \"\$H\") == \"\$h0\" ]]"
+
 # --- refusals ---------------------------------------------------------------
 H="$(mkhome "")"; P="$(P_of "$H")"; S0="$(statehash "$H")"
 out="$(run "$H" --target "$P" "$REPO" 2>&1)"; rc=$?
@@ -319,22 +413,22 @@ check "subfolder of a worktree: refused" "[[ $rc != 0 ]]"
 out="$(run "$H" "$H/.local/state" 2>&1)"; rc=$?
 check "folder that isn't the plugin: refused" "[[ $rc != 0 ]]"
 out="$(run "$H" "$REPO" 2>&1)"; B="$(backup_line "$out")"; cp -a "$P" "$BASE/v2-installed"
-cp -a "$B" "$BASE/mspori.tresorit-copy-elsewhere"
-out="$(run "$H" --restore "$BASE/mspori.tresorit-copy-elsewhere" 2>&1)"; rc=$?
+cp -a "$B" "$BASE/io.github.mspori.tresorit-copy-elsewhere"
+out="$(run "$H" --restore "$BASE/io.github.mspori.tresorit-copy-elsewhere" 2>&1)"; rc=$?
 check "restore from outside the backup folder: refused" "[[ $rc != 0 && \"\$out\" == *'directly inside'* ]]"
 mkdir -p "$B/inner"; cp "$V1/manifest.json" "$B/inner/"
 out="$(run "$H" --restore "$B/inner" 2>&1)"; rc=$?
 check "restore from a folder nested in a backup: refused" "[[ $rc != 0 ]]"
 rm -rf "$B/inner"
-ln -s "$B" "$(BR_of "$H")/mspori.tresorit-link"
-out="$(run "$H" --restore "$(BR_of "$H")/mspori.tresorit-link" 2>&1)"; rc=$?
+ln -s "$B" "$(BR_of "$H")/io.github.mspori.tresorit-link"
+out="$(run "$H" --restore "$(BR_of "$H")/io.github.mspori.tresorit-link" 2>&1)"; rc=$?
 check "restore from a symlink: refused" "[[ $rc != 0 ]]"
-rm "$(BR_of "$H")/mspori.tresorit-link"
+rm "$(BR_of "$H")/io.github.mspori.tresorit-link"
 mkdir -p "$(BR_of "$H")/other-name"; cp "$V1/manifest.json" "$(BR_of "$H")/other-name/"
 out="$(run "$H" --restore "$(BR_of "$H")/other-name" 2>&1)"; rc=$?
 check "restore from a wrongly named folder: refused" "[[ $rc != 0 ]]"
-cp -a "$B" "$(BR_of "$H")/mspori.tresorit-wrong-id"; printf '{"id":"someone.else"}\n' > "$(BR_of "$H")/mspori.tresorit-wrong-id/manifest.json"
-out="$(run "$H" --restore "$(BR_of "$H")/mspori.tresorit-wrong-id" 2>&1)"; rc=$?
+cp -a "$B" "$(BR_of "$H")/io.github.mspori.tresorit-wrong-id"; printf '{"id":"someone.else"}\n' > "$(BR_of "$H")/io.github.mspori.tresorit-wrong-id/manifest.json"
+out="$(run "$H" --restore "$(BR_of "$H")/io.github.mspori.tresorit-wrong-id" 2>&1)"; rc=$?
 check "restore from a backup with another manifest id: refused" "[[ $rc != 0 && \"\$out\" == *'no manifest.json with id'* ]]"
 out="$(run "$H" --restore "$(BR_of "$H")" 2>&1)"; rc=$?
 check "restore from the backup root itself: refused" "[[ $rc != 0 ]]"
@@ -344,7 +438,7 @@ out="$(run "$H2" "$REPO" 2>&1)"; rc=$?
 check "symlinked backup folder: refused" "[[ $rc != 0 && \"\$out\" == *symlink* ]] && diff -r \"\$V1\" \"\$(P_of \"\$H2\")\" >/dev/null"
 H2="$(mkhome "")"; rm -rf "$H2/.local/share"; ln -s "$H2/.config/omarchy/plugins" "$H2/.local/share"
 out="$(run "$H2" "$REPO" 2>&1)"; rc=$?
-check "backup folder resolving into plugins: refused" "[[ $rc != 0 && \"\$out\" == *'inside the plugins folder'* && ! -e \"\$H2/.config/omarchy/plugins/mspori.tresorit-dev-backups\" ]]"
+check "backup folder resolving into plugins: refused" "[[ $rc != 0 && \"\$out\" == *'inside the plugins folder'* && ! -e \"\$H2/.config/omarchy/plugins/io.github.mspori.tresorit-dev-backups\" ]]"
 out="$(env -i PATH="$SYS_PATH" HOME="$H" XDG_DATA_HOME="$H/.config/omarchy/plugins" bash "$SCRIPT" "$REPO" 2>&1)"; rc=$?
 check "XDG_DATA_HOME = plugins folder: refused" "[[ $rc != 0 ]]"
 out="$(env -i PATH="$SYS_PATH" HOME="$H" XDG_DATA_HOME=rel bash "$SCRIPT" "$REPO" 2>&1)"; rc=$?

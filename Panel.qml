@@ -11,8 +11,8 @@ import "ui"
 // panel shows and does lives in ui/; this file only wires it together.
 Panel {
   id: root
-  moduleName: "mspori.tresorit"
-  ipcTarget: "mspori.tresorit"
+  moduleName: "io.github.mspori.tresorit"
+  ipcTarget: moduleName
   manageIpc: false
 
   // The service, for tests.

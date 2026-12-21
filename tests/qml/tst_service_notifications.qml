@@ -12,7 +12,7 @@ TestCase {
   timeout: 15000
 
   readonly property string repo: String(Quickshell.env("QMLTEST_REPO"))
-  readonly property var openExec: ["--exec", "omarchy-shell", "mspori.tresorit", "open"]
+  readonly property var openExec: ["--exec", "omarchy-shell", "io.github.mspori.tresorit", "open"]
   property var service: null
   property var launches: []
 

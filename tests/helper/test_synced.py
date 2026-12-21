@@ -224,7 +224,7 @@ class StoreHistory(unittest.TestCase):
             self.assertEqual(store.sync_paths(ACCOUNT), {"T": "/home/u/Tresorit/T"})
 
     def test_v1_completed_files_are_not_migrated(self) -> None:
-        old = state.state_dir() / state.OLD_STATE_NAME
+        old = state.state_root() / state.OLD_PLUGIN_ID / state.OLD_STATE_NAME
         old.parent.mkdir(parents=True)
         old.write_text(json.dumps({"version": 2, "accounts": {state.account_key(ACCOUNT): {
             "syncPaths": {"T": "/home/u/T"}, "completedFiles": [{"path": "/home/u/T/a"}]}}}))

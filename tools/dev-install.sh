@@ -6,7 +6,13 @@
 #   tools/dev-install.sh [--dry-run] --restore <backup>
 #   tools/dev-install.sh --list
 #
-# The plugin folder is always ~/.config/omarchy/plugins/mspori.tresorit.
+# The plugin folder is always ~/.config/omarchy/plugins/io.github.mspori.tresorit.
+#
+# The plugin's id was mspori.tresorit before 2.0.0. The shell would load both
+# folders, so only one id is ever left installed: an install backs up the old
+# id's folder and takes it out in the same swap. Restoring one of its backups
+# does the reverse. The bar stores widgets by id, so after such a change the
+# script prints the two commands that put the widget back on the bar.
 #
 # AFTER AN INSTALL OR --restore, RUN `omarchy restart shell` TO LOAD IT.
 # The shell notices the change and reloads the plugin, but it keeps running
@@ -20,7 +26,7 @@
 #      backup, checks the copy, and prints the backup and the restore command
 #      before anything in the plugin changes;
 #   2. builds the new plugin in a staging folder next to the plugins folder
-#      (~/.config/omarchy/.mspori.tresorit-dev-install.*, which the shell
+#      (~/.config/omarchy/.io.github.mspori.tresorit-dev-install.*, which the shell
 #      doesn't watch): the worktree's git-tracked files minus tests/, tools/,
 #      docs/ and .plans/, plus the installed plugin's .git, and checks it;
 #   3. swaps the staged folder in with one rename (Ctrl-C, hang-up, quit and
@@ -32,18 +38,20 @@
 #
 # --restore <backup> backs up what is installed now, then swaps the given
 # backup's files back in exactly (.git included). The backup itself stays.
-# Only folders directly inside the backup folder are accepted.
+# Only folders directly inside the backup folder are accepted, or inside
+# mspori.tresorit-dev-backups/, where this script kept them before the id
+# changed. --list shows both.
 #
 # --dry-run checks everything and prints what would happen; it changes nothing.
 #
 # Only one run at a time (a lock in the backup folder). A staging folder left
 # by an earlier run stops the script until you have checked it.
 #
-# Backups go to ${XDG_DATA_HOME:-~/.local/share}/mspori.tresorit-dev-backups/
+# Backups go to ${XDG_DATA_HOME:-~/.local/share}/io.github.mspori.tresorit-dev-backups/
 # (mode 0700) and are never deleted by this script. A backup is written as
 # <name>.partial and renamed when complete; --list and --restore ignore
-# .partial folders. Nothing is created before every refusal check has passed. The plugin's state folder
-# (~/.local/state/omarchy/mspori.tresorit) and shell.json are never touched.
+# .partial folders. Nothing is created before every refusal check has passed. The plugin's state folders
+# in ~/.local/state/omarchy and shell.json are never touched.
 #
 # Test only: DEV_INSTALL_TEST_TERM_AT=staged|swapped sends this script a
 # signal at that point (SIGTERM, or DEV_INSTALL_TEST_SIG), and
@@ -52,7 +60,8 @@
 set -euo pipefail
 shopt -s inherit_errexit
 
-plugin_id="mspori.tresorit"
+plugin_id="io.github.mspori.tresorit"
+old_plugin_id="mspori.tresorit"
 prog="dev-install"
 
 say() { printf '%s\n' "$*"; }
@@ -119,10 +128,8 @@ done
 
 omarchy_dir="$HOME/.config/omarchy"
 plugins_dir="$omarchy_dir/plugins"
-target="$plugins_dir/$plugin_id"
 backup_root="${XDG_DATA_HOME:-$HOME/.local/share}/$plugin_id-dev-backups"
-backup_glob="$plugin_id-*"
-stage_glob=".$plugin_id-dev-install.*"
+old_backup_root="${XDG_DATA_HOME:-$HOME/.local/share}/$old_plugin_id-dev-backups" # only read
 
 # The backup folder must be a real folder (or not exist yet) and must not be
 # inside the plugins folder, even through a symlinked parent.
@@ -131,8 +138,11 @@ stage_glob=".$plugin_id-dev-install.*"
 backup_root_real="$(realpath -m -- "$backup_root")" || die "can't resolve $backup_root"
 
 if [[ $mode == list ]]; then
-  [[ -d $backup_root ]] || exit 0
-  find "$backup_root" -mindepth 1 -maxdepth 1 -type d -name "$backup_glob" ! -name '*.partial' -printf '%p\n' | sort
+  for root in "$old_backup_root" "$backup_root"; do
+    [[ -d $root && ! -L $root ]] || continue
+    find "$root" -mindepth 1 -maxdepth 1 -type d \( -name "$plugin_id-*" -o -name "$old_plugin_id-*" \) \
+      ! -name '*.partial' -printf '%p\n' | sort
+  done
   exit 0
 fi
 
@@ -164,13 +174,13 @@ PY
 check_leftovers() {
   local l
   shopt -s nullglob
-  leftovers=("$omarchy_real"/$stage_glob)
+  leftovers=("$omarchy_real"/."$plugin_id"-dev-install.* "$omarchy_real"/."$old_plugin_id"-dev-install.*)
   shopt -u nullglob
   ((${#leftovers[@]})) || return 0
   warn "an earlier run left a staging folder behind:"
   for l in "${leftovers[@]}"; do warn "    $l"; done
-  warn "It may hold the previous plugin (look for manifest.json in its next/ or previous/ folder)."
-  warn "Check that $target is complete and works; if it isn't, move that folder back into its place."
+  warn "It may hold the previous plugin (look for manifest.json in its next/, previous/ or other-id/ folder)."
+  warn "Check that the plugin in $plugins_dir is complete and works; if it isn't, move that folder back into its place."
   warn "Then move the staging folder out of $omarchy_dir yourself; this script never deletes it."
   die "stopping; nothing was changed"
 }
@@ -196,17 +206,59 @@ check_leftovers
 [[ $(stat -c %d -- "$omarchy_real") == "$(stat -c %d -- "$plugins_real")" ]] ||
   die "refusing: $omarchy_dir and $plugins_dir are on different file systems"
 
+# goal_id is the id this run leaves installed; other_id's folder goes.
+goal_id="$plugin_id"
+other_id="$old_plugin_id"
+if [[ $mode == restore ]]; then
+  [[ -d $source_arg && ! -L $source_arg ]] || die "backup not found: $source_arg"
+  backup_src="$(realpath -e -- "$source_arg")" || die "can't resolve $source_arg"
+  backup_parent="$(dirname -- "$backup_src")"
+  [[ $backup_parent == "$backup_root_real" ]] ||
+    [[ ! -L $old_backup_root && $backup_parent == "$(realpath -m -- "$old_backup_root")" ]] ||
+    die "refusing: $source_arg is not a backup folder directly inside $backup_root"
+  backup_name="$(basename -- "$backup_src")"
+  case "$backup_name" in
+    *.partial) die "refusing: $source_arg is an incomplete backup (.partial)" ;;
+    "$plugin_id"-*) ;;
+    "$old_plugin_id"-*)
+      goal_id="$old_plugin_id"
+      other_id="$plugin_id"
+      ;;
+    *) die "refusing: $source_arg is not named like a $plugin_id backup" ;;
+  esac
+  [[ $(manifest_id "$backup_src") == "$goal_id" ]] ||
+    die "refusing: $source_arg has no manifest.json with id $goal_id"
+fi
+target="$plugins_dir/$goal_id"
+other="$plugins_dir/$other_id"
+
+# installed DIR ID: whether DIR is there. Refuses anything but a real folder
+# holding the plugin ID.
+installed() {
+  if [[ -L $1 ]]; then
+    die "refusing: $1 is a symlink (a dev link?); remove the link first"
+  fi
+  [[ -e $1 ]] || return 1
+  [[ -d $1 ]] || die "refusing: $1 is not a folder"
+  [[ $(manifest_id "$1") == "$2" ]] || die "refusing: $1 has no manifest.json with id $2"
+}
 target_present=0
-if [[ -L $target ]]; then
-  die "refusing: $target is a symlink (a dev link?); remove the link first"
-elif [[ -e $target ]]; then
-  [[ -d $target ]] || die "refusing: $target is not a folder"
-  [[ $(manifest_id "$target") == "$plugin_id" ]] ||
-    die "refusing: $target has no manifest.json with id $plugin_id"
-  target_present=1
+other_present=0
+if installed "$target" "$goal_id"; then target_present=1; fi
+if installed "$other" "$other_id"; then other_present=1; fi
+
+# The version this run replaces: the one under the same id if there is one.
+current=""
+current_id=""
+if ((target_present)); then
+  current="$target"
+  current_id="$goal_id"
+elif ((other_present)); then
+  current="$other"
+  current_id="$other_id"
 fi
 target_mode="755"
-((target_present == 0)) || target_mode="$(stat -c %a -- "$target")" || die "can't read $target"
+[[ -z $current ]] || target_mode="$(stat -c %a -- "$current")" || die "can't read $current"
 
 # --- state for cleanup ------------------------------------------------------------
 #
@@ -217,14 +269,17 @@ target_mode="755"
 stage=""          # staging folder in ~/.config/omarchy
 next=""           # $stage/next: the folder to swap in
 old_ino=""        # inode of the plugin folder found at start ("" if none)
+other_ino=""      # the same for the other id's folder
 new_ino=""        # inode of the staged folder
 committed=0       # 1 once the swapped-in folder is in place and checked
-backup_dir=""     # backup of the folder that was installed when we started
+backup_dir=""     # backup of the version this run replaces ($current)
+other_backup=""   # backup of the other id's folder, if that isn't $current
 undo_hint=""      # restore command for that backup
 int_trap='warn "interrupted"; exit 130'
 list_tmp=""       # file list of an install (outside the plugin folders)
 
 ((target_present == 0)) || old_ino="$(ino "$target")"
+((other_present == 0)) || other_ino="$(ino "$other")"
 
 restorer=""
 set_restorer() {
@@ -289,7 +344,7 @@ remove_stage() {
 }
 
 on_exit() {
-  local rc=$? tgt old_at put=0
+  local rc=$? tgt old_at other_at put=0
   # Finish cleaning up without being interrupted.
   trap '' HUP INT TERM QUIT PIPE
   trap - EXIT
@@ -309,22 +364,36 @@ on_exit() {
         fi
       fi
     elif [[ -n $tgt && $tgt == "$new_ino" ]]; then
-      # Nothing was installed before this run: take the new folder out again.
+      # Nothing was installed here before this run: take the new folder out again.
       mv -T -- "$target" "$(free_name "$stage/failed")" || true
+    fi
+    other_at="$(in_stage "$other_ino")"
+    if [[ -n $other_at && ! -e $other && ! -L $other ]]; then
+      mv -T -- "$other_at" "$other" || true
+      [[ $(ino "$other") != "$other_ino" ]] || put=1
     fi
   fi
 
   # Decide from disk whether the staging folder may go.
   tgt="$(ino "$target")"
   old_at="$(in_stage "$old_ino")"
-  if [[ -n $old_at ]]; then
-    # The previous plugin folder is still in the staging folder. It may go only
+  other_at="$(in_stage "$other_ino")"
+  if [[ -n $old_at || -n $other_at ]]; then
+    # A previous plugin folder is still in the staging folder. It may go only
     # if the new one is in place and checked.
-    if ((rc == 0 && committed == 1)) && [[ -d $target && $tgt == "$new_ino" && $(manifest_id "$target") == "$plugin_id" ]]; then
+    if ((rc == 0 && committed == 1)) && [[ -d $target && $tgt == "$new_ino" && $(manifest_id "$target") == "$goal_id" ]]; then
       remove_stage || warn "could not remove the staging folder $stage"
     else
-      warn "THE PREVIOUS PLUGIN FOLDER IS NOT IN PLACE. It is kept in:"
-      warn "    $old_at"
+      if [[ -n $old_at ]]; then
+        warn "THE PREVIOUS PLUGIN FOLDER IS NOT IN PLACE. It is kept in:"
+        warn "    $old_at"
+        warn "It belongs at $target."
+      fi
+      if [[ -n $other_at ]]; then
+        warn "THE PREVIOUS PLUGIN FOLDER IS NOT IN PLACE. It is kept in:"
+        warn "    $other_at"
+        warn "It belongs at $other."
+      fi
       if [[ -e $target ]]; then
         warn "$target now holds something else; it was not checked."
       else
@@ -339,7 +408,7 @@ on_exit() {
         warn "  3. Then put the backup made before this run back:"
         warn "       $undo_hint"
       else
-        warn "  3. Then move its previous plugin folder to $target yourself."
+        warn "  3. Then move its previous plugin folder back to where it belongs yourself."
       fi
       exit "$rc"
     fi
@@ -348,16 +417,20 @@ on_exit() {
   fi
 
   if ((rc != 0)); then
-    if [[ -n $old_ino && $tgt == "$old_ino" ]]; then
+    if [[ -n $new_ino && $tgt == "$new_ino" ]]; then
+      warn "the new plugin folder could not be taken out again: $target"
+      [[ -z $other_ino ]] || warn "$other is installed too; remove one of the two yourself"
+    elif [[ -z $old_ino && -z $other_ino ]]; then
+      [[ -e $target ]] || warn "nothing was installed"
+    elif [[ $tgt == "$old_ino" && $(ino "$other") == "$other_ino" ]]; then
       if ((put)); then
         warn "the previous plugin folder was put back"
       else
         warn "the plugin folder was not changed"
       fi
-    elif [[ -z $old_ino && ! -e $target ]]; then
-      warn "nothing was installed"
     fi
     [[ -z $backup_dir ]] || warn "backup made before the attempt: $backup_dir"
+    [[ -z $other_backup ]] || warn "backup made before the attempt: $other_backup"
   fi
   exit "$rc"
 }
@@ -372,15 +445,36 @@ test_term_at() {
 
 # --- shared steps -----------------------------------------------------------------
 
-# make_backup LABEL: copy the installed plugin folder into a new backup folder,
-# check the copy, then print the backup and its restore command (still before
-# anything in the plugin changes).
-make_backup() {
-  local label="$1" stamp base n=1
+# make_backups LABEL: back up every plugin folder this run replaces or takes
+# out, then print the backup and its restore command (still before anything in
+# the plugin changes).
+make_backups() {
+  [[ -n $current ]] || return 0
   set_restorer
+  copy_to_backup "$current" "$current_id" "$1"
+  backup_dir="$made_backup"
+  undo_hint="$(q "$restorer") --restore $(q "$backup_dir")"
+  if ((target_present && other_present)); then
+    copy_to_backup "$other" "$other_id" "$1"
+    other_backup="$made_backup"
+  fi
+  say_backups
+}
+
+say_backups() {
+  say "Backup:   $backup_dir"
+  [[ -z $other_backup ]] || say "Also:     $other_backup"
+  say "Go back:  $undo_hint"
+}
+
+# copy_to_backup DIR ID LABEL: copy DIR into a new backup folder, check the
+# copy and set made_backup to it.
+made_backup=""
+copy_to_backup() {
+  local from="$1" id="$2" label="$3" stamp base n=1
 
   stamp="$(date -u +%Y%m%dT%H%M%SZ)" || die "date failed"
-  base="$backup_root/$plugin_id-$stamp-$label"
+  base="$backup_root/$id-$stamp-$label"
   local name="$base" partial
   # The copy goes to NAME.partial and is renamed when complete, so an
   # interrupted backup never looks like a good one. mkdir without -p fails if
@@ -393,17 +487,13 @@ make_backup() {
   partial="$name.partial"
   [[ -d $partial && ! -L $partial ]] || die "backup folder missing; nothing was changed"
 
-  cp -a -- "$target/." "$partial/" || die "backup copy failed; nothing was changed (incomplete copy kept: $partial)"
+  cp -a -- "$from/." "$partial/" || die "backup copy failed; nothing was changed (incomplete copy kept: $partial)"
   chmod 700 -- "$partial" || die "can't set permissions on $partial; nothing was changed"
-  diff -r --no-dereference -- "$target" "$partial" >/dev/null ||
+  diff -r --no-dereference -- "$from" "$partial" >/dev/null ||
     die "backup check failed; nothing was changed (incomplete copy kept: $partial)"
   mv -T -- "$partial" "$name" || die "can't rename $partial; nothing was changed"
-  backup_dir="$name"
-  [[ -d $backup_dir && ! -L $backup_dir ]] || die "backup folder missing; nothing was changed"
-
-  undo_hint="$(q "$restorer") --restore $(q "$backup_dir")"
-  say "Backup:   $backup_dir"
-  say "Go back:  $undo_hint"
+  [[ -d $name && ! -L $name ]] || die "backup folder missing; nothing was changed"
+  made_backup="$name"
 }
 
 make_stage() {
@@ -417,10 +507,10 @@ make_stage() {
   [[ -n $new_ino ]] || die "can't read $next"
 }
 
-# swap_in: put $next in place of the plugin folder. HUP, INT, TERM, QUIT and
-# PIPE are ignored while
-# it runs, so a rename is never cut off before its result is checked. Failures
-# are sorted out by on_exit from what is on disk.
+# swap_in: put $next in place of the plugin folder and take the other id's
+# folder out. HUP, INT, TERM, QUIT and PIPE are ignored while it runs, so a
+# rename is never cut off before its result is checked. Failures are sorted out
+# by on_exit from what is on disk.
 swap_in() {
   trap '' HUP INT TERM QUIT PIPE
   if ((target_present == 0)); then
@@ -436,8 +526,52 @@ swap_in() {
     mv -T -- "$next" "$target" || die "could not move the new plugin folder into place"
   fi
   [[ $(ino "$target") == "$new_ino" ]] || die "the new plugin folder is not in place after the swap"
+  if ((other_present)); then
+    [[ $(ino "$other") == "$other_ino" ]] || die "$other changed while running"
+    mv -T -- "$other" "$stage/other-id" || die "could not take $other out"
+    [[ ! -e $other && ! -L $other ]] || die "$other is still there after taking it out"
+  fi
   trap "$int_trap" HUP INT TERM
   trap - QUIT PIPE
+}
+
+# say_next: what the user has to do now. The shell keeps the bar entry of a
+# plugin whose folder is gone, and `omarchy plugin disable` takes it off even
+# then; `omarchy bar put` waits for a shell that is still starting.
+say_next() {
+  say "Next:     Run \`omarchy restart shell\` to load it. Until then the bar runs the old version."
+  ((other_present)) || return 0
+  say "          The plugin's id changed from $other_id to $goal_id, and the"
+  say "          bar stores widgets by id. After the restart, put the new one on the bar"
+  say "          and take the old entry off:"
+  say "              omarchy bar put $goal_id --section right"
+  say "              omarchy plugin disable $other_id"
+  say "          Settings you changed are stored with the old entry in shell.json. Set them"
+  say "          again in Setup › Plugins; note them down before you take the entry off."
+}
+
+# say_dry_backups LABEL: the backup lines of a dry run.
+say_dry_backups() {
+  if [[ -z $current ]]; then
+    say "  1. (no plugin folder installed now, so no backup)"
+    return
+  fi
+  say "  1. back up $current"
+  say "     to $backup_root/$current_id-<UTC time>-$1"
+  if ((target_present && other_present)); then
+    say "     and $other"
+    say "     to $backup_root/$other_id-<UTC time>-$1"
+  fi
+}
+
+# say_dry_swap: the last lines of a dry run.
+say_dry_swap() {
+  ((other_present == 0)) || say "     and take out $other"
+  say "     then run \`omarchy restart shell\` to load it"
+  if ((other_present)); then
+    say "     and, because the id changes: \`omarchy bar put $goal_id --section right\`"
+    say "     and \`omarchy plugin disable $other_id\`"
+  fi
 }
 
 # --- install ----------------------------------------------------------------------
@@ -492,7 +626,7 @@ verify_install() {
 }
 
 if [[ $mode == install ]]; then
-  ((target_present == 1)) || die "plugin folder not found: $target
+  [[ -n $current ]] || die "plugin folder not found: $target
 Install v1 first (omarchy plugin add …); this script only replaces an installed plugin."
   [[ -d $source_arg ]] || die "worktree not found: $source_arg"
   src="$(realpath -e -- "$source_arg")" || die "can't resolve $source_arg"
@@ -518,6 +652,7 @@ Install v1 first (omarchy plugin add …); this script only replaces an installe
     warn "they are installed as they are on disk"
   fi
   say "Target:   $target"
+  ((other_present == 0)) || say "Removes:  $other (the plugin's old id)"
 
   # Every refusal comes before anything is created.
   list_tmp="$(mktemp)" || die "mktemp failed"
@@ -528,20 +663,20 @@ Install v1 first (omarchy plugin add …); this script only replaces an installe
   if ((dry_run)); then
     say
     say "Dry run: nothing was changed. This would:"
-    say "  1. back up $target"
-    say "     to $backup_root/$plugin_id-<UTC time>-before-dev-install"
+    say_dry_backups before-dev-install
     say "  2. install these $file_count files (plus the installed .git):"
     tr '\0' '\n' <"$list" | sed 's/^/       /'
-    say "  3. swap them in; then run \`omarchy restart shell\` to load it"
+    say "  3. swap them in"
+    say_dry_swap
     exit 0
   fi
 
   take_lock
-  make_backup before-dev-install
+  make_backups before-dev-install
 
   make_stage
-  if [[ -e $target/.git ]]; then
-    cp -a -- "$target/.git" "$next/.git" || die "copying .git into the staging folder failed"
+  if [[ -e $current/.git ]]; then
+    cp -a -- "$current/.git" "$next/.git" || die "copying .git into the staging folder failed"
   fi
   # tar keeps modes and symlinks and handles any file name.
   (tar -C "$src" --null --no-recursion -T "$list" -cf - | tar -C "$next" -xpf -) ||
@@ -557,44 +692,28 @@ Install v1 first (omarchy plugin add …); this script only replaces an installe
 
   say
   say "Installed $file_count files from $version ($branch)."
-  say "Next:     Run \`omarchy restart shell\` to load it. Until then the bar runs the old version."
-  say "Backup:   $backup_dir"
-  say "Go back:  $undo_hint"
+  say_next
+  say_backups
   exit 0
 fi
 
 # --- restore ----------------------------------------------------------------------
 
-[[ -d $source_arg && ! -L $source_arg ]] || die "backup not found: $source_arg"
-backup_src="$(realpath -e -- "$source_arg")" || die "can't resolve $source_arg"
-[[ $(dirname -- "$backup_src") == "$backup_root_real" ]] ||
-  die "refusing: $source_arg is not a backup folder directly inside $backup_root"
-case "$(basename -- "$backup_src")" in
-  *.partial) die "refusing: $source_arg is an incomplete backup (.partial)" ;;
-  $backup_glob) ;;
-  *) die "refusing: $source_arg is not named like a $plugin_id backup" ;;
-esac
-[[ $(manifest_id "$backup_src") == "$plugin_id" ]] ||
-  die "refusing: $source_arg has no manifest.json with id $plugin_id"
-
 say "Restore:  $backup_src"
 say "Target:   $target"
+((other_present == 0)) || say "Removes:  $other"
 
 if ((dry_run)); then
   say
   say "Dry run: nothing was changed. This would:"
-  if ((target_present)); then
-    say "  1. back up $target"
-    say "     to $backup_root/$plugin_id-<UTC time>-before-restore"
-  else
-    say "  1. (no plugin folder installed now, so no backup)"
-  fi
-  say "  2. put the files of $backup_src back; then run \`omarchy restart shell\` to load it"
+  say_dry_backups before-restore
+  say "  2. put the files of $backup_src back"
+  say_dry_swap
   exit 0
 fi
 
 take_lock
-((target_present == 0)) || make_backup before-restore
+make_backups before-restore
 
 make_stage
 cp -a -- "$backup_src/." "$next/" || die "copying the backup into the staging folder failed"
@@ -609,5 +728,6 @@ committed=1
 
 say
 say "Restored $backup_src."
-say "Next:     Run \`omarchy restart shell\` to load it. Until then the bar runs the old version."
+say_next
 [[ -z $backup_dir ]] || say "The version that was installed is kept in: $backup_dir"
+[[ -z $other_backup ]] || say "The other id's folder is kept in: $other_backup"

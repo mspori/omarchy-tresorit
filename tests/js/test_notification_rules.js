@@ -192,7 +192,7 @@ const tests = {
                   "notify.signedOut": "H3", "notify.signedOutBody": "B3" }
     const tr = function (k) { return cat[k] }
     const trn = function (k, n) { return n === 1 ? "%1 file" : "%1 files" }
-    const open = ["--exec", "omarchy-shell", "mspori.tresorit", "open"]
+    const open = ["--exec", "omarchy-shell", "io.github.mspori.tresorit", "open"]
     assert.deepStrictEqual(R.buildArgv({ event: "syncErrors", count: 3 }, tr, trn, String),
       ["omarchy-notification-send", "-g", R.GLYPHS.syncErrors, "3 files", "B1"].concat(open))
     assert.deepStrictEqual(R.buildArgv({ event: "restricted", text: "--exec\nrm -rf" }, tr, trn),

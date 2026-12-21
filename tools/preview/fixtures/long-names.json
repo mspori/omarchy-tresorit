@@ -116,18 +116,17 @@
       "sizeBytes": 1000
     }
   ],
-  "drive": {
-    "mounted": false,
-    "path": "",
-    "pending": false
-  },
   "busy": false,
   "refreshing": false,
   "lastError": null,
   "notice": null,
   "pendingConfirmation": null,
-  "_comment": "long tresor names, paths and account",
+  "_comment": "long tresor names, paths and account; the icon on the long synced row",
   "ui": {
-    "expandedTresorId": "Quarterly Financial Statements and Supporting Documentation for the Board of Directors 2026"
+    "cursor": {
+      "section": "rows",
+      "id": "Quarterly Financial Statements and Supporting Documentation for the Board of Directors 2026",
+      "part": "change"
+    }
   }
 }

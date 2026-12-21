@@ -36,6 +36,10 @@ In `error-codes/` the slug is the error code instead (one file set per code).
 ## Scenarios
 
 `live/` is real output, captured with `tools/capture-fixtures.sh`.
+`live-transferring/` is the same kind of capture, redacted the same way,
+taken during the T50 live run while one file was uploading. It is the only
+real sample of the `transfers --files` progress column: a bare whole-number
+percent (`Tresor 15	file1.mkv	uploading	6` is 6 %; plain output prints `6%`).
 Redaction is **default-deny**: every cell is replaced unless it is CLI
 wording that its column allows. Output is decoded as UTF-8 with undecodable
 bytes replaced, and split into lines on `\n` only (a trailing `\r` is dropped
@@ -109,13 +113,13 @@ seen from the real CLI.
 
 | folder | commands | what it shows |
 |---|---|---|
-| `stopped` | status, tresors, transfers, transfers-files | daemon not running. *Assumed:* `status` exits 0 with `Tresorit daemon:	not running` and `-` for the other values; the other commands fail with `CLIDaemonNotRunning`. |
+| `stopped` | status, tresors, transfers, transfers-files | paused: no tresorit process at all. `status` is real (T50 live run): it exits 0 with `Tresorit daemon:	unreachable` and `-` for the other values, the same word the CLI uses when the daemon process runs but doesn't answer. *Assumed:* the other commands fail with `CLIDaemonNotRunning`. |
 | `signed-out` | status, tresors, transfers, transfers-files | daemon running, `Logged in as:	-`, `Restriction state:	-`; the other commands fail with `CLINotLoggedIn` (*assumed*). |
 | `restricted` | status, tresors, transfers, transfers-files | `Restriction state:	Restricted`. The value is a string in the binary, but the real value seen for a restricted account is *assumed*. |
 | `syncing` | status, tresors, transfers, transfers-files | files left, `syncing` and `indexing` transfer statuses, `--files` rows with `uploading`/`downloading`. *Assumed:* the progress column format (`42%`, or `-` when unknown) and the `syncing` status word; `indexing` and `idle` are real. |
 | `errors` | status, tresors, transfers, transfers-files | transfers with errors > 0 (one idle tresor with 3 errors, one syncing with 1). |
 | `duplicates` | status, tresors, transfers, transfers-files | two tresors named `Projects` listed as `Projects (id1)` and `Projects (id2)` (real ids have an unknown format), plus one tresor genuinely named `Notes (draft)`. A suffix is an id only when its base name occurs more than once. *Assumed:* the synced duplicate's folder name `Projects (id1)` (the client's real choice of folder name for duplicates is unknown). |
-| `drive-mounted` | status, tresors, transfers, transfers-files | `Drive mount path:	/home/u/TresoritDrive`. |
 | `markup-names` | status, tresors, transfers, transfers-files | tresor and file names containing HTML (`<img src=x>`, `<b>Bold</b>`, a link, `&` and quotes). They must be rendered as plain text. |
 | `many-tresors` | status, tresors, transfers, transfers-files | 40 tresors, every 4th one synced, mixed owners. |
-| `error-codes` | one per code | one error output per CLI code in contracts.md §6, plus `CLITargetUserIsAlreadyTresorMemberInWrongState` (found in the binary). The `CLIInvalidTresorId` description is real; those for `CLICantSyncTresor` and `CLIInvalidTwoFactor` are strings from the binary matched to the code by guess; the others are *assumed*. |
+| `unexpected-error` | `library-not-found` | an error with a real trace instead of `-`, from the T50 live run (CLI 3.5.1303, a command that needed a library the machine lacked): exit 2, `UnexpectedError` / `unexpected error` / a trace starting `["AsyncAPILibraryNotFound",…`. The wording, exit code and trace are real; the porcelain layout in `.stdout` (tabs, trace on one line) is *assumed*. `.plain.txt` is the plain output as it was reported (labels padded with spaces, the trace wrapped onto a second line; the exact wrap point is reconstructed). Used by the error-block parser tests. Not a fake scenario. |
+| `error-codes` | one per code | one error output per CLI code the plugin handles (contracts.md §6), plus `CLITargetUserIsAlreadyTresorMemberInWrongState` (found in the binary). The `CLIInvalidTresorId` description is real; those for `CLICantSyncTresor` and `CLIInvalidTwoFactor` are strings from the binary matched to the code by guess; the others are *assumed*. |

@@ -83,11 +83,6 @@
   "progress": -1,
   "activeFiles": [],
   "recentFiles": [],
-  "drive": {
-    "mounted": false,
-    "path": "",
-    "pending": false
-  },
   "busy": false,
   "refreshing": false,
   "lastError": null,
@@ -108,8 +103,8 @@
   "ui": {
     "cursor": {
       "section": "rows",
-      "id": "Documents"
-    },
-    "expandedTresorId": "Documents"
+      "id": "Documents",
+      "part": "change"
+    }
   }
 }

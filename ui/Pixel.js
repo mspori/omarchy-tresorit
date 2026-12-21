@@ -68,6 +68,14 @@ function checkSize(name, value) {
   return positive(value) ? "" : name + " must be a positive number, got " + String(value)
 }
 
+// The whole device pixels in iconSize logical px at the given ratio, for
+// picking art that fits; 0 for an iconSize that isn't a positive finite number.
+function deviceHeight(iconSize, dpr) {
+  if (!positive(iconSize)) return 0
+  // The epsilon absorbs float noise such as 12 * 1.1666... = 13.999999.
+  return Math.floor(iconSize * (positive(dpr) ? dpr : 1) + 1e-6)
+}
+
 // Device pixels per art pixel: the largest integer that fits artHeight art
 // pixels into iconSize logical px (and artWidth into maxWidth logical px) at
 // the given device pixel ratio. Never below 1: art bigger than the box still
@@ -194,6 +202,7 @@ if (typeof module !== "undefined") {
     validate: validate,
     checkSize: checkSize,
     place: place,
+    deviceHeight: deviceHeight,
     devicePixelSize: devicePixelSize,
     snap: snap,
     layout: layout,

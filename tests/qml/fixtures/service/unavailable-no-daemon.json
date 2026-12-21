@@ -1,0 +1,30 @@
+{
+  "schema": 3,
+  "ok": false,
+  "snapshotValid": false,
+  "installed": true,
+  "running": false,
+  "authenticated": false,
+  "phase": "unavailable",
+  "account": "",
+  "accountKey": "",
+  "restrictionState": "",
+  "appPath": "",
+  "syncRoot": "/home/u/Tresorit",
+  "tresors": [],
+  "totals": {
+    "filesLeft": 0,
+    "errors": 0,
+    "syncedCount": 0,
+    "tresorCount": 0
+  },
+  "activeFiles": [],
+  "daemonProcess": false,
+  "tresorsLoading": false,
+  "error": {
+    "code": "plugin.timeout",
+    "messageKey": "error.plugin.timeout",
+    "message": "Tresorit didn't answer in time.",
+    "detail": ""
+  }
+}

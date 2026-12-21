@@ -22,7 +22,7 @@ TestCase {
   }
 
   // A helper command that answers status, activity and recent with the given
-  // fixtures, and `drive-mount` with a done envelope: tests run that action
+  // fixtures, and `sync-disable` with a done envelope: tests run that action
   // to make `busy` true (it is a binding on the action queue).
   // delays: optional {command: seconds}.
   function fake(log, statusFile, activityFile, recentFile, delays) {
@@ -30,7 +30,7 @@ TestCase {
                "--fixture", fixture(statusFile),
                "--map", "activity=" + fixture(activityFile || "activity-6.json"),
                "--map", "recent=" + fixture(recentFile || "recent.json"),
-               "--map", "drive-mount=" + fixture("envelope-done.json")]
+               "--map", "sync-disable=" + fixture("envelope-done.json")]
     for (var command in (delays || {})) cmd.push("--delay-for", command + "=" + String(delays[command]))
     return cmd
   }
@@ -149,9 +149,9 @@ TestCase {
 
   function test_no_activity_or_recent_while_busy(done) {
     var log = newLog()
-    makeService({ helperCommand: fake(log, "idle.json", null, null, { "drive-mount": 0.8 }) })
+    makeService({ helperCommand: fake(log, "idle.json", null, null, { "sync-disable": 0.8 }) })
     waitFor(loaded, done, function () {
-      Assert.equal(service.mountDrive(), true)
+      Assert.equal(service.disableSync("Documents"), true)
       Assert.equal(service.busy, true)
       service.panelOpen = true
       service.activityVisible = true
@@ -216,6 +216,119 @@ TestCase {
     })
   }
 
+  // T58: a file leaving SYNCING NOW was recorded by the helper, so RECENT
+  // is fetched once soon, not only after recentIntervalMs.
+  function test_file_leaving_syncing_now_fetches_recent_soon(done) {
+    var log = newLog()
+    makeService({ helperCommand: fake(log, "syncing-8.json", "activity-6.json"), recentSoonMs: 200 })
+    waitFor(loaded, done, function () {
+      service.panelOpen = true
+      service.activityVisible = true
+      waitFor(function () { return service.activeFiles.length === 2 && service.recentFiles.length === 3 }, done, function () {
+        readLog(log, done, function (atOpen) {
+          Assert.equal(runsOf(atOpen, "recent").length, 1, "fetched once on open")
+          service.helperCommand = fake(log, "syncing-8.json", "activity-2.json")
+          waitFor(function () { return service.activeFiles.length === 1 }, done, function () {
+            delay(600, done, function () {
+              readLog(log, done, function (later) {
+                Assert.equal(runsOf(later, "recent").length, 2, "one more recent run after the file left")
+                done()
+              })
+            })
+          })
+        })
+      })
+    })
+  }
+
+  // T58: the status poll sees a tresor stop syncing while the tab is closed:
+  // nothing runs then, but opening the tab fetches RECENT right away.
+  function test_sync_end_in_status_marks_recent_old_while_closed(done) {
+    var log = newLog()
+    makeService({ helperCommand: fake(log, "syncing-8.json", "activity-0.json") })
+    waitFor(loaded, done, function () {
+      service.panelOpen = true
+      service.activityVisible = true
+      waitFor(function () { return service.recentFiles.length === 3 }, done, function () {
+        service.activityVisible = false
+        Assert.ok(service._recentLastEnd > 0)
+        service.helperCommand = fake(log, "idle.json", "activity-0.json")
+        service.refresh()
+        waitFor(function () { return service.phase === "idle" && !service.refreshing }, done, function () {
+          Assert.equal(service._recentLastEnd, 0, "marked old")
+          readLog(log, done, function (closed) {
+            Assert.equal(runsOf(closed, "recent").length, 1, "no recent run while closed")
+            service.activityVisible = true
+            delay(300, done, function () {
+              readLog(log, done, function (open) {
+                Assert.equal(runsOf(open, "recent").length, 2, "fetched on opening despite recentIntervalMs")
+                done()
+              })
+            })
+          })
+        })
+      })
+    })
+  }
+
+  // T58: only a tresor that was syncing and stopped counts as a sync end
+  // (seen here through the closed-tab path, which marks recent as old).
+  function test_sync_end_detection() {
+    makeService({})
+    var snap = function (status, left) {
+      return JSON.stringify({ schema: 3, snapshotValid: true, tresors: [
+        { id: "Documents", transfer: { status: status, filesLeft: left, errors: 0 } },
+        { id: "Photos", transfer: { status: "idle", filesLeft: 0, errors: 0 } }] })
+    }
+    service.applySnapshot(snap("syncing", 3), "")
+    service._recentLastEnd = 5
+    service.applySnapshot(snap("syncing", 2), "")
+    Assert.equal(service._recentLastEnd, 5, "still syncing")
+    service.applySnapshot(snap("idle", 0), "")
+    Assert.equal(service._recentLastEnd, 0, "sync end noticed")
+    service._recentLastEnd = 5
+    service.applySnapshot(snap("idle", 0), "")
+    Assert.equal(service._recentLastEnd, 5, "idle to idle is nothing")
+  }
+
+  // T58 review: a file is never in SYNCING NOW and RECENT at once.
+  function test_recent_never_lists_an_active_file() {
+    makeService({})
+    var recentRow = function (key) {
+      return { key: key, tresorId: "Documents", tresorName: "Documents", name: key + ".txt", folder: "",
+               path: "/home/u/" + key + ".txt", modifiedTs: 1, sizeBytes: 1 }
+    }
+    var activity = function (keys) {
+      return JSON.stringify({ schema: 3, ok: true, error: null, totals: { filesLeft: keys.length, errors: 0 },
+        activeFiles: keys.map(function (k) {
+          return { key: k, tresorId: "Documents", tresorName: "Documents", fileName: k + ".txt",
+                   status: "uploading", progress: 0.5, localPath: "", canOpen: false }
+        }) })
+    }
+    service.applyActivity(activity(["a"]), "")
+    service.applyRecent(JSON.stringify({ schema: 3, ok: true, truncated: false, error: null,
+      recentFiles: [recentRow("a"), recentRow("b")] }), "")
+    Assert.deepEqual(service.recentFiles.map(function (r) { return r.key }), ["b"], "a is syncing")
+    service.applyActivity(activity(["b"]), "")
+    Assert.deepEqual(service.recentFiles.map(function (r) { return r.key }), ["a"], "follows SYNCING NOW")
+    service.applyActivity(activity([]), "")
+    Assert.deepEqual(service.recentFiles.map(function (r) { return r.key }), ["a", "b"])
+  }
+
+  function test_recent_rows_keep_synced_fields() {
+    makeService({})
+    service.applyRecent(JSON.stringify({ schema: 3, ok: true, truncated: false, error: null, recentFiles: [
+      { key: "a", tresorId: "Documents", tresorName: "Documents", name: "a.txt", folder: "", path: "/home/u/a.txt",
+        modifiedTs: 1, sizeBytes: 1, syncedTs: 1766150000, direction: "download" }] }), "")
+    Assert.equal(service.recentFiles[0].syncedTs, 1766150000)
+    var before = service.recentFiles
+    service.applyRecent(JSON.stringify({ schema: 3, ok: true, truncated: false, error: null, recentFiles: [
+      { key: "a", tresorId: "Documents", tresorName: "Documents", name: "a.txt", folder: "", path: "/home/u/a.txt",
+        modifiedTs: 1, sizeBytes: 1, syncedTs: 1766150060, direction: "download" }] }), "")
+    Assert.ok(service.recentFiles !== before, "a new sync time updates the row")
+    Assert.equal(service.recentFiles[0].syncedTs, 1766150060)
+  }
+
   function test_recent_on_open_and_throttled(done) {
     var log = newLog()
     makeService({ helperCommand: fake(log, "idle.json"), recentIntervalMs: 900 })
@@ -259,7 +372,7 @@ TestCase {
         var rows = service.recentFiles
         service.helperCommand = fake(log, "idle.json", "activity-6.json", "recent-truncated.json")
         // An action runs and settles: recent is fetched again despite the throttle.
-        Assert.equal(service.mountDrive(), true)
+        Assert.equal(service.disableSync("Documents"), true)
         waitFor(function () { return service.recentTruncated }, done, function () {
           Assert.ok(service.recentFiles === rows, "same rows keep the list")
           readLog(log, done, function (runs) {
@@ -288,7 +401,7 @@ TestCase {
                                      { status: 0.3 })
         service.refresh()
         Assert.ok(service.refreshing, "a status run is going")
-        Assert.equal(service.mountDrive(), true)
+        Assert.equal(service.disableSync("Documents"), true)
         Assert.equal(service.busy, true, "queued behind the status run")
         var dips = 0
         var watch = function () { if (!service.busy) dips++ }
@@ -553,7 +666,7 @@ TestCase {
       service.activityVisible = true
       delay(150, done, function () {
         // An action settles while recent is running: a rerun is queued...
-        Assert.equal(service.mountDrive(), true)
+        Assert.equal(service.disableSync("Documents"), true)
         waitFor(function () { return !service.busy }, done, function () {
           Assert.equal(service._recentPending, true)
           // ...and dropped when the tab is hidden.

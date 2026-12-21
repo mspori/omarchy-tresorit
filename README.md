@@ -75,7 +75,7 @@ Keyboard controls while the panel is open:
 | `L` | Open CLI login when signed out |
 | Escape | Close the panel |
 
-The daemon switch interrupts every Tresorit sync and Tresorit Drive. It is
+The daemon switch interrupts every Tresorit sync. It is
 separate from the per-tresor switches.
 
 ### Sync-folder safety

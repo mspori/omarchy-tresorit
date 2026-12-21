@@ -105,10 +105,10 @@ skip() {
 }
 
 # 1. Python tests -----------------------------------------------------------
-# tests/__init__.py and tests/helper/__init__.py make discovery find both the
-# legacy tests/test_status.py and tests/helper/test_*.py.
+# tests/__init__.py and tests/helper/__init__.py make discovery find
+# tests/helper/test_*.py.
 step_python() {
-  local files=(tests/test_*.py tests/**/test_*.py)
+  local files=(tests/**/test_*.py)
   ((${#files[@]})) || { skip "no tests/**/test_*.py"; return; }
   # unittest discovery silently skips a directory that isn't a package.
   local f dir missing=()
@@ -130,8 +130,7 @@ step_python() {
 # 2. JS tests ---------------------------------------------------------------
 step_js() {
   local files=(tests/js/test_*.js) rc=0 f
-  [[ -f tests/test_model.js ]] && files+=(tests/test_model.js)
-  ((${#files[@]})) || { skip "no tests/js/test_*.js or tests/test_model.js"; return; }
+  ((${#files[@]})) || { skip "no tests/js/test_*.js"; return; }
   command -v node >/dev/null || { echo "node not found"; return 1; }
   for f in "${files[@]}"; do
     if node "$f"; then
@@ -142,6 +141,14 @@ step_js() {
     fi
   done
   return "$rc"
+}
+
+# 2b. dev-install tests -------------------------------------------------------
+# Runs tools/dev-install.sh in made-up homes with a clean environment.
+step_dev_install() {
+  [[ -f tests/tools/test_dev_install.sh ]] || { skip "tests/tools/test_dev_install.sh not present"; return; }
+  bash tests/tools/test_dev_install.sh | grep -v '^ok '
+  return "${PIPESTATUS[0]}"
 }
 
 # 3. QML tests --------------------------------------------------------------
@@ -193,10 +200,7 @@ step_qmllint() {
   local files=(ui/**/*.qml ui/**/*.js) f
   [[ -f Service.qml ]] && files+=(Service.qml)
   [[ -f Model.js ]] && files+=(Model.js)
-  # Panel.qml is still the v1 panel until T47 makes it import ui/PanelContent.
-  if [[ -f Panel.qml && -f ui/PanelContent.qml ]] && grep -v '^[[:space:]]*//' Panel.qml | grep -Eq '(^|[^[:alnum:]_])PanelContent[[:space:]]*\{'; then
-    files+=(Panel.qml)
-  fi
+  [[ -f Panel.qml ]] && files+=(Panel.qml)
   ((${#files[@]})) || { skip "no QML/JS files to lint"; return; }
 
   local qmllint
@@ -246,6 +250,7 @@ step_validate() {
 
 run_step "Python tests" step_python
 run_step "JS tests" step_js
+run_step "dev-install" step_dev_install
 run_step "QML tests" step_qml_tests
 run_step "lint-text" step_lint_text
 run_step "lint-i18n" step_lint_i18n

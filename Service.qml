@@ -2,14 +2,15 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons as Commons
+import "Model.js" as Model
 import "ui/NotificationRules.js" as NotificationRules
 
 // Tresorit state for the panel: reads the settings, polls the helper's
 // `status` command and applies its schema 3 snapshot (contracts §4, §10).
 //
 // User actions (contracts §2, §3) run through the helper one at a time, with
-// optimistic overrides of `phase`, the tresor rows' `pending` and
-// `drive.pending` until a snapshot shows the result.
+// optimistic overrides of `phase` and the tresor rows' `pending` until a
+// snapshot shows the result.
 //
 // Every state property below is read-only for the UI by convention: only
 // this file writes them. Confirmations are added by T32. Activity-tab
@@ -25,7 +26,7 @@ Item {
   property bool activityVisible: false
 
   // The helper as an argument list. Tests point this at a fake helper.
-  property var helperCommand: ["python3", "-I", localPath(Qt.resolvedUrl("helper.py"))]
+  property var helperCommand: ["python3", "-I", "-B", localPath(Qt.resolvedUrl("helper.py"))]
 
   // Startup ramp: after login the daemon is often still starting, so poll
   // every startupRampIntervalMs until `running` is true, for at most
@@ -54,6 +55,13 @@ Item {
   property int signInPollIntervalMs: 2000
   property int signInPollTicks: 60
 
+  // Loading poll: right after the daemon starts it lists its tresors a few
+  // at a time (T50: 6 of 15 at first). While a snapshot says
+  // `tresorsLoading`, poll every loadingPollIntervalMs, for at most
+  // loadingPollTicks ticks (3 s × 60 = 3 minutes, the helper's window).
+  property int loadingPollIntervalMs: 3000
+  property int loadingPollTicks: 60
+
   // Starts another app from an argument list (never a shell string). Tests
   // replace it with a function that records the argv instead.
   property var launcher: function (argv) { Quickshell.execDetached(argv) }
@@ -67,6 +75,9 @@ Item {
   // then at most every recentIntervalMs. Tests shorten these.
   property int activityIntervalMs: 2000
   property int recentIntervalMs: 30000
+  // A file left SYNCING NOW, or a tresor stopped syncing: refresh `recent`
+  // so it shows up there, but never closer than this to the last run.
+  property int recentSoonMs: 3000
   // Consecutive bad activity/recent results before lastError is set, so one
   // odd reply doesn't make the panel flicker.
   property int activityErrorThreshold: 3
@@ -103,7 +114,14 @@ Item {
   // True when the last `recent` scan stopped at its limit, so the list may
   // miss newer files (contracts §5). Not in §10 yet; added by T33.
   property bool recentTruncated: false
-  property var drive: ({ mounted: false, path: "", pending: false })
+  // Whether this user's tresorit-daemon process runs: true, false, or null
+  // when unknown (no snapshot yet, or the helper couldn't tell). Taken even
+  // from a snapshot that is otherwise kept back, so "can't reach Tresorit"
+  // can offer to start it when nothing runs. Not in §10 yet (T56).
+  property var daemonProcess: null
+  // The daemon started moments ago and has listed fewer tresors than last
+  // time: more are probably on the way (loadingPoll). Not in §10 yet (T56).
+  property bool tresorsLoading: false
   // True while an action runs or waits in the queue.
   readonly property bool busy: _actionActive || _queuedAction !== null
   // A service-level change in progress, for the hero ("Starting sync…"):
@@ -120,6 +138,7 @@ Item {
 
   readonly property bool startupRampActive: startupRamp.running
   readonly property bool signInPollActive: signInPoll.running
+  readonly property bool loadingPollActive: loadingPoll.running
   // True while the Activity tab is live: activity is polled and recent kept fresh.
   readonly property bool activityActive: panelOpen && activityVisible && authenticated && running
 
@@ -133,6 +152,8 @@ Item {
   property var _tresorSigs: []
   property var _activeFileSigs: []
   property var _recentFileSigs: []
+  // The last `recent` reply's rows; recentFiles is these minus SYNCING NOW.
+  property var _recentRows: []
   // The exact error object the activity/recent debounce set, so it only
   // ever clears its own error, never one from a status poll or an action.
   property var _activityError: null
@@ -146,6 +167,8 @@ Item {
   // The phase the last activity result implies ("idle" | "syncing" |
   // "error"), to spot transitions; "" = none yet.
   property string _activityState: ""
+  // Ids of the tresors the last snapshot showed syncing; null = no snapshot yet.
+  property var _syncingTresorIds: null
   // Bumped when the tab closes or the account changes. A reply whose run
   // started under an older generation is dropped when it lands.
   property int _activityGeneration: 0
@@ -160,16 +183,13 @@ Item {
   // Snapshot values before optimistic overrides.
   property string _snapshotPhase: ""
   property var _snapshotTresors: []
-  property var _snapshotDrive: ({ mounted: false, path: "" })
 
   // Optimistic state. Each entry remembers the action that set it (`owner`)
   // and is `armed` once that action finished, so the end of the settle
   // window only drops entries whose action is done.
   //   _daemonOpt: null | {running, owner, armed}
-  //   _driveOpt:  null | {mounted, owner, armed}
-  //   _tresorOpt: {tresorId: {pending, path, useDefault, owner, armed}}
+  //   _tresorOpt: {tresorId: {pending, path, owner, armed}}
   property var _daemonOpt: null
-  property var _driveOpt: null
   property var _tresorOpt: ({})
 
   // The running action and at most one waiting action:
@@ -198,7 +218,8 @@ Item {
     "key", "tresorId", "tresorName", "fileName", "status", "progress", "localPath", "canOpen"
   ]
   readonly property var _recentFileFields: [
-    "key", "tresorId", "tresorName", "name", "folder", "path", "modifiedTs", "sizeBytes"
+    "key", "tresorId", "tresorName", "name", "folder", "path", "modifiedTs", "sizeBytes",
+    "syncedTs", "direction"
   ]
 
   // ---- settings helpers --------------------------------------------------
@@ -298,6 +319,7 @@ Item {
   // when the tab opens again.
   function _deactivateActivity() {
     _activityGeneration++
+    recentSoonTimer.stop()
     _activityFailures = 0
     _recentFailures = 0
     _recentPending = false
@@ -309,9 +331,11 @@ Item {
   // Clears the lists and drops replies started before the change.
   function _resetActivity() {
     _deactivateActivity()
+    _syncingTresorIds = null
     _activeFileSigs = []
     activeFiles = []
     _recentFileSigs = []
+    _recentRows = []
     recentFiles = []
     recentTruncated = false
     _recentLastEnd = 0
@@ -406,6 +430,7 @@ Item {
       setStatusError(parseFailedError("schema " + String(snapshot.schema)))
       return false
     }
+    daemonProcess = typeof snapshot.daemonProcess === "boolean" ? snapshot.daemonProcess : null
     if (snapshot.snapshotValid === false) {
       // Keep the previous state, only surface the error.
       setStatusError(helperError(snapshot.error, stderr))
@@ -415,8 +440,14 @@ Item {
     // The account first: a changed accountKey resets the Activity tab, and
     // doing that before `authenticated`/`running` make the tab live means the
     // first recent run is already the new account's.
-    account = str(snapshot.account)
-    accountKey = str(snapshot.accountKey)
+    // While paused the CLI doesn't say who is signed in (it prints `-`).
+    // Nobody can sign in or out while the daemon is down, so the account
+    // last seen is still the one: keep it for the footer.
+    const pausedWithoutAccount = str(snapshot.phase) === "stopped" && str(snapshot.account) === ""
+    if (!pausedWithoutAccount) {
+      account = str(snapshot.account)
+      accountKey = str(snapshot.accountKey)
+    }
     installed = snapshot.installed === true
     running = snapshot.running === true
     authenticated = snapshot.authenticated === true
@@ -424,9 +455,10 @@ Item {
     restrictionState = str(snapshot.restrictionState)
     appPath = str(snapshot.appPath)
     syncRoot = str(snapshot.syncRoot)
-    _applyDrive(snapshot.drive)
     _applyTotals(snapshot.totals)
     _applyTresors(snapshot.tresors)
+    tresorsLoading = snapshot.tresorsLoading === true
+    _noteSyncEnds(snapshot.tresors)
     // While the Activity tab is live, `activity` owns the file rows; the
     // snapshot's (usually empty) list would make them flicker.
     if (Array.isArray(snapshot.activeFiles) && !activityActive) _applyActiveFiles(snapshot.activeFiles)
@@ -492,7 +524,9 @@ Item {
     _publishTresors()
   }
 
-  // The exposed rows: snapshot rows plus `pending` ("" when none).
+  // The exposed rows: snapshot rows plus `pending` ("" when none) and
+  // `pendingPath`, the folder an enabling or moving row is headed for, so
+  // the row can name it while the action runs (handoff T59).
   function _publishTresors() {
     const rows = []
     for (let i = 0; i < _snapshotTresors.length; i++) {
@@ -501,9 +535,48 @@ Item {
       for (const k in source) row[k] = source[k]
       const opt = _tresorOpt[str(source.id)]
       row.pending = opt ? opt.pending : ""
+      row.pendingPath = opt ? _pendingFolder(opt, source) : ""
       rows.push(row)
     }
     tresors = rows
+  }
+
+  // A tresor that was syncing in the last snapshot and isn't now has
+  // finished files RECENT should show: refresh it soon if the Activity tab
+  // is live, or on its next opening otherwise (no polling while closed).
+  function _noteSyncEnds(list) {
+    const rows = objects(list)
+    const now = {}
+    for (let i = 0; i < rows.length; i++) {
+      const t = rows[i].transfer && typeof rows[i].transfer === "object" ? rows[i].transfer : {}
+      if (str(t.status) === "syncing" || num(t.filesLeft) > 0) now[str(rows[i].id)] = true
+    }
+    const before = _syncingTresorIds
+    _syncingTresorIds = now
+    if (before === null) return
+    for (const id in before) {
+      if (!now[id]) {
+        _recentSoon()
+        return
+      }
+    }
+  }
+
+  // Asks for one `recent` run soon (see recentSoonMs). While the tab is not
+  // live, only marks the last run as old, so opening the tab fetches at once.
+  function _recentSoon() {
+    if (!activityActive) {
+      _recentLastEnd = 0
+      return
+    }
+    const wait = _recentLastEnd + recentSoonMs - Date.now()
+    if (wait <= 0) {
+      recentSoonTimer.stop()
+      fetchRecent(true)
+    } else if (!recentSoonTimer.running) {
+      recentSoonTimer.interval = Math.max(1, Math.ceil(wait))
+      recentSoonTimer.start()
+    }
   }
 
   function _applyActiveFiles(list) {
@@ -513,6 +586,20 @@ Item {
     if (sameSignatures(sigs, _activeFileSigs)) return
     _activeFileSigs = sigs
     activeFiles = rows
+    _publishRecent()
+  }
+
+  // recentFiles: the recent rows without the files in SYNCING NOW, so a
+  // file is never listed in both (T58).
+  function _publishRecent() {
+    const active = {}
+    for (let a = 0; a < activeFiles.length; a++) active[str(activeFiles[a].key)] = true
+    const rows = _recentRows.filter(function (row) { return !active[str(row.key)] })
+    const sigs = []
+    for (let i = 0; i < rows.length; i++) sigs.push(signature(rows[i], _recentFileFields))
+    if (sameSignatures(sigs, _recentFileSigs)) return
+    _recentFileSigs = sigs
+    recentFiles = rows
   }
 
   function _applyTotals(value) {
@@ -528,37 +615,13 @@ Item {
       totals = next
   }
 
-  function _applyDrive(value) {
-    var d = value && typeof value === "object" ? value : {}
-    _snapshotDrive = { mounted: d.mounted === true, path: str(d.path) }
-    _publishDrive()
-  }
-
-  function _publishDrive() {
-    const mounted = _snapshotDrive.mounted
-    const path = _snapshotDrive.path
-    const pending = _driveOpt !== null
-    if (mounted !== drive.mounted || path !== drive.path || pending !== drive.pending)
-      drive = { mounted: mounted, path: path, pending: pending }
-  }
-
-  // Progress of the current syncing run: the largest filesLeft seen in the
-  // run is the total, so progress = 1 − left / max; -1 when not syncing or
-  // unknown. TODO(T47): switch to Model.progressValue (T28) once Model.js on
-  // this branch is v2.
+  // Progress of the current syncing run (Model.progressValue): the largest
+  // filesLeft seen in the run is the total, so progress = 1 − left / max;
+  // -1 when not syncing or unknown, which also ends the run.
   function _updateProgress() {
-    if (_snapshotPhase !== "syncing") {
-      _progressMax = 0
-      progress = -1
-      return
-    }
-    var left = totals.filesLeft
-    if (!(left > 0)) {
-      progress = -1
-      return
-    }
-    _progressMax = Math.max(_progressMax, left)
-    progress = 1 - left / _progressMax
+    const next = Model.progressValue(totals, _progressMax, _snapshotPhase)
+    _progressMax = next.max
+    progress = next.value
   }
 
   // ---- optimistic state ------------------------------------------------
@@ -590,6 +653,15 @@ Item {
     return x !== "" && x === y
   }
 
+  // Where an enabling or moving tresor will sync: the folder the action
+  // named, else (enable without one) the remembered or default folder the
+  // helper picks (contracts §9); "" for other actions.
+  function _pendingFolder(opt, row) {
+    if (opt.pending === "enabling") return str(opt.path) !== "" ? str(opt.path) : Model.rowTargetFolder(row)
+    if (opt.pending === "moving") return str(opt.path)
+    return ""
+  }
+
   function _findSnapshotTresor(id) {
     for (let i = 0; i < _snapshotTresors.length; i++)
       if (str(_snapshotTresors[i].id) === id) return _snapshotTresors[i]
@@ -601,8 +673,7 @@ Item {
     if (opt.pending === "disabling") return row.synced !== true
     if (opt.pending === "forgetting") return str(row.linkedPath) === ""
     if (opt.pending === "moving")
-      return row.synced === true
-        && (opt.useDefault ? row.usesDefaultPath === true : samePath(row.syncPath, opt.path))
+      return row.synced === true && samePath(row.syncPath, opt.path)
     return true
   }
 
@@ -611,11 +682,9 @@ Item {
   function _targetReached(action) {
     const opt = action.opt || {}
     if (opt.daemon !== undefined) return running === opt.daemon
-    if (opt.drive !== undefined) return _snapshotDrive.mounted === opt.drive
     if (opt.tresor) {
       const row = _findSnapshotTresor(opt.tresor.id)
-      return !!row && _tresorReached({ pending: opt.tresor.pending, path: str(opt.tresor.path),
-                                       useDefault: opt.tresor.useDefault === true }, row)
+      return !!row && _tresorReached({ pending: opt.tresor.pending, path: str(opt.tresor.path) }, row)
     }
     if (action.command === "logout" || action.command === "unlink") return !authenticated
     return false
@@ -626,10 +695,6 @@ Item {
   // its action's target was reached.
   function _reconcileOptimistic() {
     if (_daemonOpt && running === _daemonOpt.running) _daemonOpt = null
-    if (_driveOpt && _snapshotDrive.mounted === _driveOpt.mounted) {
-      _driveOpt = null
-      _publishDrive()
-    }
     const next = {}
     let tresorsChanged = false
     for (const id in _tresorOpt) {
@@ -656,15 +721,10 @@ Item {
     const opt = action.opt || {}
     if (opt.daemon !== undefined)
       _daemonOpt = { running: opt.daemon, owner: action.id, armed: false }
-    if (opt.drive !== undefined) {
-      _driveOpt = { mounted: opt.drive, owner: action.id, armed: false }
-      _publishDrive()
-    }
     if (opt.tresor) {
       const next = {}
       for (const id in _tresorOpt) next[id] = _tresorOpt[id]
       next[opt.tresor.id] = { pending: opt.tresor.pending, path: str(opt.tresor.path),
-                              useDefault: opt.tresor.useDefault === true,
                               owner: action.id, armed: false }
       _tresorOpt = next
       _publishTresors()
@@ -686,10 +746,6 @@ Item {
     }
     const dropping = which !== "arm"
     if (_daemonOpt && hit(_daemonOpt)) _daemonOpt = dropping ? null : arm(_daemonOpt)
-    if (_driveOpt && hit(_driveOpt)) {
-      _driveOpt = dropping ? null : arm(_driveOpt)
-      _publishDrive()
-    }
     const next = {}
     let changed = false
     for (const id in _tresorOpt) {
@@ -722,8 +778,6 @@ Item {
     "sync-disable": { messageKey: "action.syncStopped", message: "Syncing stopped. Your files stay on this device" },
     "sync-move": { messageKey: "action.syncMoved", message: "Sync folder changed" },
     "forget": { messageKey: "action.folderForgotten", message: "Folder forgotten" },
-    "drive-mount": { messageKey: "action.driveMounted", message: "Tresorit Drive mounted" },
-    "drive-unmount": { messageKey: "action.driveUnmounted", message: "Tresorit Drive unmounted" },
     "logout": { messageKey: "action.signedOut", message: "Signed out" },
     "unlink": { messageKey: "action.deviceUnlinked", message: "Device unlinked. Your files stay on this device" }
   })
@@ -1066,27 +1120,11 @@ Item {
                       opt: { tresor: { id: id, pending: "moving", path: folder } } })
   }
 
-  function useDefaultLocation(tresorId) {
-    const id = str(tresorId)
-    if (id === "") return false
-    return _request({ command: "sync-move", target: id, needsKey: true, options: ["--default"],
-                      args: { tresorId: id, useDefault: true },
-                      opt: { tresor: { id: id, pending: "moving", useDefault: true } } })
-  }
-
   function forgetFolder(tresorId) {
     const id = str(tresorId)
     if (id === "") return false
     return _request({ command: "forget", target: id, needsKey: true, args: { tresorId: id },
                       opt: { tresor: { id: id, pending: "forgetting" } } })
-  }
-
-  function mountDrive() {
-    return _request({ command: "drive-mount", opt: { drive: true } })
-  }
-
-  function unmountDrive() {
-    return _request({ command: "drive-unmount", opt: { drive: false } })
   }
 
   function signOut() {
@@ -1187,15 +1225,9 @@ Item {
   }
 
   function openTresor(tresorId) { return _openPath(_tresorPath(tresorId)) }
-  function showTresorInFiles(tresorId) { return _showInFiles(_tresorPath(tresorId)) }
   function openFile(row) { return _openPath(_filePath(row)) }
   // folio selects the file in its folder, as in the Dropbox panel.
   function showFileInFiles(row) { return _showInFiles(_filePath(row)) }
-
-  function openDrive() {
-    var d = drive || {}
-    return d.mounted === true ? _openPath(d.path) : false
-  }
 
   function openApp() {
     if (!_isAbsolutePath(appPath)) return false
@@ -1283,7 +1315,18 @@ Item {
     }
     var reply = parsed.reply
     _activityFailures = 0
+    const before = {}
+    for (let b = 0; b < activeFiles.length; b++) before[str(activeFiles[b].key)] = true
     _applyActiveFiles(reply.activeFiles)
+    // A file left SYNCING NOW: the helper has recorded it, RECENT shows it.
+    const after = {}
+    for (let a = 0; a < activeFiles.length; a++) after[str(activeFiles[a].key)] = true
+    for (const key in before) {
+      if (!after[key]) {
+        _recentSoon()
+        break
+      }
+    }
     var t = reply.totals && typeof reply.totals === "object" ? reply.totals : {}
     var filesLeft = num(t.filesLeft)
     var errors = num(t.errors)
@@ -1362,13 +1405,8 @@ Item {
     }
     var reply = parsed.reply
     _recentFailures = 0
-    var rows = objects(reply.recentFiles).slice(0, recentFilesLimit)
-    var sigs = []
-    for (var i = 0; i < rows.length; i++) sigs.push(signature(rows[i], _recentFileFields))
-    if (!sameSignatures(sigs, _recentFileSigs)) {
-      _recentFileSigs = sigs
-      recentFiles = rows
-    }
+    _recentRows = objects(reply.recentFiles).slice(0, recentFilesLimit)
+    _publishRecent()
     recentTruncated = reply.truncated === true
     _clearActivityError()
     return true
@@ -1386,6 +1424,13 @@ Item {
 
   // Signed out or another account signed in: drop the old account's rows.
   onAccountKeyChanged: _resetActivity()
+  // A short tresor list after a start: poll until it's complete.
+  onTresorsLoadingChanged: {
+    if (tresorsLoading && !loadingPoll.running) {
+      loadingPoll.ticks = 0
+      loadingPoll.restart()
+    }
+  }
   onAuthenticatedChanged: {
     if (authenticated) signInPoll.stop()
     else _resetActivity()
@@ -1393,6 +1438,12 @@ Item {
 
   // An action finished: its files may have moved, so refresh recent now.
   onBusyChanged: if (!busy && activityActive) fetchRecent(true)
+
+  Timer {
+    id: recentSoonTimer
+    repeat: false
+    onTriggered: root.fetchRecent(true)
+  }
 
   Timer {
     id: activityTimer
@@ -1425,6 +1476,22 @@ Item {
       ticks += 1
       if (root.running || ticks >= root.startupRampTicks) startupRamp.running = false
       else root.refresh()
+    }
+  }
+
+  Timer {
+    id: loadingPoll
+    property int ticks: 0
+    interval: root.loadingPollIntervalMs
+    repeat: true
+    running: false
+    onTriggered: {
+      ticks += 1
+      if (!root.tresorsLoading || ticks > root.loadingPollTicks) {
+        loadingPoll.stop()
+        return
+      }
+      root.refresh()
     }
   }
 

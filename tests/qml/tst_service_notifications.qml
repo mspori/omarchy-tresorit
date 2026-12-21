@@ -62,7 +62,6 @@ TestCase {
     var s = { schema: 3, ok: true, snapshotValid: true, installed: true, running: true,
               authenticated: true, phase: "idle", account: "user@example.com", accountKey: "0000000000000000000000000000000000000000000000000000000000000000",
               restrictionState: "", appPath: "", syncRoot: "/home/u/Tresorit",
-              drive: { mounted: false, path: "" },
               tresors: [{ id: "Documents", name: "Documents", synced: true,
                           transfer: { status: "idle", filesLeft: 0, errors: 0 } }],
               totals: { filesLeft: 0, errors: 0, syncedCount: 0, tresorCount: 0 },

@@ -170,6 +170,15 @@ sys.exit(main.main(sys.argv[1:]))
 """
 
 
+class ServiceArgv(unittest.TestCase):
+    def test_service_runs_helper_without_bytecode(self) -> None:
+        # -B just keeps the plugin folder clean: no __pycache__ next to the
+        # code. (The shell already ignores __pycache__ when it watches plugins.)
+        line = next(l for l in (ROOT / "Service.qml").read_text(encoding="utf-8").splitlines()
+                    if "property var helperCommand:" in l)
+        self.assertIn('"python3", "-I", "-B",', line)
+
+
 class Review(ProcessCase):
     """r2 review fixes: encoding, fd-level redirect, broken pipes, parsing."""
 

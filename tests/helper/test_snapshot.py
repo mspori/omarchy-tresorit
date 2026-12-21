@@ -39,13 +39,14 @@ TOP_LEVEL: dict[str, Any] = {
     "restrictionState": str,
     "appPath": str,
     "syncRoot": str,
-    "drive": dict,
     "tresors": list,
     "totals": dict,
     "activeFiles": list,
+    "daemonProcess": (bool, type(None)),
+    "tresorsLoading": bool,
+    "hiddenCount": int,
     "error": (dict, type(None)),
 }
-DRIVE = {"mounted": bool, "path": str}
 TRESOR = {
     "id": str,
     "name": str,
@@ -98,7 +99,6 @@ def schema_problems(payload: Any) -> list[str]:
         problems.append("schema != 3")
     if payload["phase"] not in snapshot.PHASES:
         problems.append(f"unknown phase {payload['phase']!r}")
-    check(payload["drive"], DRIVE, "drive")
     check(payload["totals"], TOTALS, "totals")
     if payload["error"] is not None:
         check(payload["error"], ERROR, "error")
@@ -117,7 +117,6 @@ class SchemaChecker(unittest.TestCase):
             "schema": 3, "ok": True, "snapshotValid": True, "installed": True, "running": True,
             "authenticated": True, "phase": "idle", "account": "user@example.com",
             "accountKey": "k", "restrictionState": "", "appPath": "", "syncRoot": "/home/u/Tresorit",
-            "drive": {"mounted": False, "path": ""},
             "tresors": [{
                 "id": "Documents", "name": "Documents", "rawName": "Documents",
                 "owner": "user@example.com", "synced": True, "syncPath": "/a", "linkedPath": "/a",
@@ -126,7 +125,8 @@ class SchemaChecker(unittest.TestCase):
                 "canEnable": False, "canDisable": True, "canMove": True, "canForget": False,
             }],
             "totals": {"filesLeft": 0, "errors": 0, "syncedCount": 1, "tresorCount": 1},
-            "activeFiles": [], "error": None,
+            "activeFiles": [], "daemonProcess": True, "tresorsLoading": False,
+            "hiddenCount": 0, "error": None,
         }
         self.assertEqual(schema_problems(example), [])
         example["tresors"][0]["transfer"]["filesLeft"] = True
@@ -247,7 +247,8 @@ class Phases(StatusCase):
         self.assertEqual(payload["phase"], "unavailable")
         self.assertEqual(payload["error"]["code"], "plugin.unknown")
 
-    def test_unreachable_daemon_is_unavailable_not_stopped(self) -> None:
+    def test_unreachable_with_daemon_process_is_unavailable_not_stopped(self) -> None:
+        # The fake's daemon process runs (live scenario): starting up or hung.
         for word in ("unreachable", "Unreachable"):
             with self.subTest(word=word):
                 self.fake.respond(
@@ -265,7 +266,57 @@ class Phases(StatusCase):
                 self.assertEqual(payload["error"]["code"], "plugin.daemonUnreachable")
                 self.assertEqual(payload["error"]["messageKey"], "error.plugin.daemonUnreachable")
                 self.assertEqual(payload["tresors"], [])
+                self.assertIs(payload["daemonProcess"], True)
                 self.assertEqual(self.fake.calls(), [["-p", "status"]])
+
+    def test_hung_daemon_is_unavailable(self) -> None:
+        self.fake.update(reachable=False)  # process there, status says unreachable
+        payload, code = self.run_status()
+        self.assertEqual(code, 1)
+        self.assertEqual(payload["phase"], "unavailable")
+        self.assertIs(payload["daemonProcess"], True)
+        self.assertEqual(payload["error"]["code"], "plugin.daemonUnreachable")
+
+    def test_paused_real_wording_is_stopped(self) -> None:
+        # T50 live run: while paused there is no tresorit process and status
+        # prints `unreachable` with `-` everywhere else.
+        payload = self.phase_of("stopped")
+        self.assertEqual(
+            self.fake.run("-p", "status").stdout,
+            "Tresorit daemon:\tunreachable\nDrive mount path:\t-\nLogged in as:\t-\nRestriction state:\t-\n",
+        )
+        self.assertEqual(payload["phase"], "stopped")
+        self.assertTrue(payload["ok"])
+        self.assertTrue(payload["snapshotValid"])
+        self.assertIsNone(payload["error"])
+        self.assertIs(payload["daemonProcess"], False)
+        self.assertEqual(payload["account"], "")
+
+    def test_unreachable_with_unknown_process_list_is_unavailable(self) -> None:
+        self.fake.set_state(FakeCli(Path(self.tmp.name) / "s", "stopped").state())
+        env = dict(self.fake.env, TRESORIT_PROC_ROOT=str(Path(self.tmp.name) / "no-proc"))
+        payload, _code = self.run_status(env=env)
+        self.assertEqual(payload["phase"], "unavailable")
+        self.assertIsNone(payload["daemonProcess"])
+
+    def test_failed_status_still_reports_daemon_process(self) -> None:
+        self.fake.set_state(FakeCli(Path(self.tmp.name) / "s", "stopped").state())
+        self.fake.fail("status", "CLIVersionMismatch")
+        payload, _code = self.run_status()
+        self.assertFalse(payload["snapshotValid"])
+        self.assertIs(payload["daemonProcess"], False)
+
+    def test_resume_from_paused(self) -> None:
+        self.phase_of("stopped")
+        start = subprocess.run(
+            [sys.executable, "-I", "-B", str(HELPER), "start"],
+            env=self.fake.env, capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(json.loads(start.stdout)["result"], "done", start.stderr)
+        payload = self.status()
+        self.assertTrue(payload["running"])
+        self.assertIs(payload["daemonProcess"], True)
+        self.assertNotIn(payload["phase"], ("stopped", "unavailable"))
 
     def test_stopped_lists_nothing(self) -> None:
         payload = self.phase_of("stopped")
@@ -324,10 +375,12 @@ class Phases(StatusCase):
         self.assertEqual(calls[0], ["-p", "status"])
         self.assertEqual(sorted(calls[1:]), [["-p", "transfers"], ["-p", "tresors"]])
 
-    def test_drive_mounted(self) -> None:
-        payload = self.phase_of("drive-mounted")
-        self.assertEqual(payload["drive"], {"mounted": True, "path": "/home/u/TresoritDrive"})
-        self.assertEqual(payload["phase"], "idle")
+    def test_mount_path_line_is_read_but_not_published(self) -> None:
+        self.fake.update(drive="/home/u/TresoritDrive")
+        payload = self.status()
+        self.assertTrue(payload["running"])
+        self.assertNotIn("drive", payload)
+        self.assertNotIn("TresoritDrive", json.dumps(payload))
 
     def test_sync_root_and_app_path(self) -> None:
         payload = self.status("--sync-root", "~/Sync")
@@ -486,6 +539,62 @@ class Names(StatusCase):
         self.assertEqual(payload["phase"], "syncing")
 
 
+class RootTresor(StatusCase):
+    """An unsynced "Root Tresor" is hidden, by name only; a synced one never is."""
+
+    def listed(self, *lines: str) -> tuple[list[str], int]:
+        self.fake.respond("tresors", "".join(line + "\n" for line in lines))
+        payload = self.status()
+        ids = [row["id"] for row in payload["tresors"]]
+        self.assertEqual(payload["totals"]["tresorCount"], len(ids))
+        self.assertEqual(payload["totals"]["syncedCount"], sum(row["synced"] for row in payload["tresors"]))
+        return ids, payload["hiddenCount"]
+
+    def test_unsynced_is_left_out(self) -> None:
+        self.assertEqual(
+            self.listed("Documents\t/home/u/a\tuser@example.com", "Root Tresor\t-\tuser@example.com"),
+            (["Documents"], 1),
+        )
+
+    def test_padded_name_is_trimmed(self) -> None:
+        self.assertEqual(self.listed(" Root Tresor \t-\tuser@example.com"), ([], 1))
+
+    def test_synced_is_shown(self) -> None:
+        self.assertEqual(self.listed("Root Tresor\t/home/u/r\tuser@example.com"), (["Root Tresor"], 0))
+
+    def test_other_names_are_shown(self) -> None:
+        names = ["root tresor", "Root Tresor 2", "My Root Tresor", "Root  Tresor", "Root Tresor (old)"]
+        self.assertEqual(self.listed(*(f"{name}\t-\tuser@example.com" for name in names)), (names, 0))
+
+    def test_two_with_that_name(self) -> None:
+        self.assertEqual(
+            self.listed("Root Tresor (id1)\t-\tuser@example.com", "Root Tresor (id2)\t-\tuser@example.com"),
+            ([], 2),
+        )
+        self.assertEqual(
+            self.listed("Root Tresor (id1)\t/home/u/r\tuser@example.com", "Root Tresor (id2)\t-\tuser@example.com"),
+            (["id1"], 1),
+        )
+        self.assertEqual(
+            self.listed("Root Tresor\t/home/u/r\tuser@example.com", "Root Tresor\t-\tuser@example.com"),
+            (["Root Tresor"], 1),
+        )
+
+    def test_preview_fixture_is_what_the_helper_makes_of_its_cli_list(self) -> None:
+        file = ROOT / "tools" / "preview" / "fixtures" / "hidden-root-tresor.json"
+        fixture = json.loads(file.read_text(encoding="utf-8"))
+        self.assertIn("Root Tresor\t-\tuser@example.com", fixture["_cliTresors"])
+        self.fake.respond("tresors", "".join(line + "\n" for line in fixture["_cliTresors"]))
+        payload = self.status()
+        keys = ("id", "name", "rawName", "owner", "synced", "syncPath")
+        self.assertEqual(
+            [{key: row[key] for key in keys} for row in payload["tresors"]],
+            [{key: row[key] for key in keys} for row in fixture["tresors"]],
+        )
+        self.assertEqual(payload["totals"], fixture["totals"])
+        self.assertEqual(payload["hiddenCount"], 1)
+
+
 class LinkedFolders(StatusCase):
     """`linkedPathUsable` uses the T15 sync-folder policy, not just "is a writable folder"."""
 
@@ -614,6 +723,90 @@ class State(StatusCase):
         self.assertEqual(payload["tresors"], [])
         self.assertEqual(self.bucket()["syncPaths"], remembered)
         self.assertEqual(self.bucket().get("tresorCache"), cache_before)
+
+    def _start_young(self, loaded: int) -> None:
+        """A daemon that started just now and has loaded only `loaded` tresors."""
+        self.fake.update(daemonStartedAt=time.time(), tresorsLoaded=loaded)
+
+    def test_short_list_from_a_young_daemon_is_loading(self) -> None:
+        # T50: right after a start the CLI listed 6 of 15 tresors.
+        old = self.fake.root / "old-shared"
+        old.mkdir()
+        self.seed_state({"Shared Projects": str(old)})
+        full = self.status()
+        self.assertFalse(full["tresorsLoading"])
+        cache_before = self.bucket()["tresorCache"]
+        self._start_young(1)
+        payload = self.status()
+        self.assertTrue(payload["snapshotValid"])
+        self.assertTrue(payload["tresorsLoading"])
+        self.assertEqual([row["id"] for row in payload["tresors"]], ["Documents"])
+        self.assertEqual(self.bucket()["syncPaths"].get("Shared Projects"), str(old))  # not pruned
+        self.assertEqual(self.bucket()["tresorCache"], cache_before)  # not shrunk
+        self.fake.update(tresorsLoaded=None)
+        done = self.status()
+        self.assertFalse(done["tresorsLoading"])
+        self.assertEqual(len(done["tresors"]), 3)
+
+    def test_short_list_from_an_old_daemon_is_complete(self) -> None:
+        self.seed_state({"Shared Projects": "/home/u/Old/Shared"})
+        self.status()
+        self.fake.update(tresorsLoaded=1)  # daemon started an hour ago
+        payload = self.status()
+        self.assertFalse(payload["tresorsLoading"])
+        self.assertNotIn("Shared Projects", self.bucket()["syncPaths"])
+        self.assertEqual(len(self.bucket()["tresorCache"]["rows"]), 1)
+
+    def seed_cache(self, rows: list[str], sync_paths: dict[str, str]) -> None:
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        bucket = {
+            "syncPaths": sync_paths,
+            "tresorCache": {
+                "rows": [{"id": name, "name": name, "rawName": name, "syncPath": ""} for name in rows],
+                "savedAt": "2026-12-20T10:00:00Z",
+            },
+        }
+        data = {"version": 3, "accounts": {state.account_key("user@example.com"): bucket}}
+        (self.state_dir / state.STATE_NAME).write_text(json.dumps(data), encoding="utf-8")
+
+    def test_remembered_folder_not_listed_by_a_young_daemon_is_kept(self) -> None:
+        # Coordinator repro: `activity` already cached a short list during the
+        # loading window, so the cache alone says nothing is missing.
+        self.seed_cache(["Documents"], {"Shared Projects": "/home/u/Old/Shared"})
+        self.fake.update(daemonStartedAt=time.time() - 60, tresorsLoaded=1)
+        payload = self.status()
+        self.assertTrue(payload["tresorsLoading"])
+        self.assertEqual(self.bucket()["syncPaths"].get("Shared Projects"), "/home/u/Old/Shared")
+        self.assertEqual([row["id"] for row in self.bucket()["tresorCache"]["rows"]], ["Documents"])
+
+    def fetch_rows_in_process(self) -> None:
+        """`activity`'s `tresors` fetch (`_fetch_rows`), which refreshes the cache."""
+        from tresorit_helper import activity
+
+        ctx = main.Context(
+            cli_path=self.fake.env["TRESORIT_CLI"],
+            settings=main.Settings(sync_root=Path(self.fake.env["HOME"]) / "Tresorit"),
+            env=self.fake.env,
+        )
+        environ = {key: self.fake.env[key] for key in ("HOME", "XDG_STATE_HOME")}
+        with mock.patch.dict(os.environ, environ):
+            rows, error = activity._fetch_rows(ctx, "user@example.com", "activity")
+        self.assertIsNone(error)
+        self.assertIsNotNone(rows)
+
+    def test_short_list_from_a_young_daemon_never_shrinks_the_activity_cache(self) -> None:
+        self.status()  # full cache: three tresors
+        self.fake.update(daemonStartedAt=time.time() - 60, tresorsLoaded=1)
+        self.fetch_rows_in_process()
+        self.assertEqual(len(self.bucket()["tresorCache"]["rows"]), 3)
+        self.fake.update(daemonStartedAt=time.time() - 3600)  # an old daemon's short list is the truth
+        self.fetch_rows_in_process()
+        self.assertEqual(len(self.bucket()["tresorCache"]["rows"]), 1)
+
+    def test_young_daemon_without_cache_is_not_loading(self) -> None:
+        self._start_young(1)
+        payload = self.status()
+        self.assertFalse(payload["tresorsLoading"])  # nothing tells it's short
 
     def test_other_accounts_untouched(self) -> None:
         self.seed_state({"Documents": "/elsewhere"}, account="other@example.com")

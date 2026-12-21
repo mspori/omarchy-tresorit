@@ -2,11 +2,16 @@ const assert = require("node:assert/strict")
 const Pixel = require("../../ui/Pixel.js")
 const Icons = require("../../ui/icons.js")
 
-const logos = [
-  // [name, bitmap, width, height, outline thickness on the vertical sides]
-  ["LOGO_SMALL", Icons.LOGO_SMALL, 11, 12, 1],
-  ["LOGO_LARGE", Icons.LOGO_LARGE, 23, 24, 2],
-]
+// [name, bitmap, width, height, outline thickness on the vertical sides]
+const widths = { 10: 9, 11: 11, 12: 11, 13: 11, 14: 12, 15: 13, 16: 14, 22: 21, 24: 23 }
+const logos = []
+for (const [size, thickness] of [["small", 2], ["large", 3]])
+  for (const logo of Icons.LOGOS[size])
+    logos.push([size + " " + logo.length, logo, widths[logo.length], logo.length, thickness])
+assert.deepEqual(Icons.LOGOS.small.map((l) => l.length), [10, 11, 12, 13, 14, 15, 16], "small logo heights")
+assert.deepEqual(Icons.LOGOS.large.map((l) => l.length), [22, 24], "large logo heights")
+assert.equal(Icons.LOGO_SMALL.length, 12)
+assert.equal(Icons.LOGO_LARGE.length, 24)
 
 function ink(bitmap, x, y) {
   return bitmap[y][x] === "#"
@@ -71,7 +76,8 @@ for (const [name, bitmap, width, height, thickness] of logos) {
   for (let y = 0; y < height; y++)
     for (let x = 0; x < width; x++)
       if (ink(bitmap, x, y) && !ink(bitmap, width - 1 - x, y)) bar.push([x, y])
-  assert.ok(bar.length >= width / 2, name + " has a diagonal bar (" + bar.length + " pixels)")
+  // (Of the 9-wide logo's bar, the middle run is centred and doesn't count.)
+  assert.ok(bar.length >= width / 3, name + " has a diagonal bar (" + bar.length + " pixels)")
   const minX = Math.min(...bar.map(([x]) => x)), maxX = Math.max(...bar.map(([x]) => x))
   assert.ok(minX <= thickness + 1, name + " bar starts at the left side (column " + minX + ")")
   assert.ok(maxX > width / 2, name + " bar reaches past the middle (column " + maxX + ")")
@@ -93,11 +99,113 @@ for (const [name, bitmap, width, height, thickness] of logos) {
   }
 }
 
+// Outline weight in the bar (T64). Next to the bar's Nerd Font glyphs
+// (Bluetooth, microphone and volume strokes are about 1.7, 2.1, 2.5 and 3.4
+// device pixels at ratios 1, 1.25, 1.5 and 2) the 1-pixel outline barely
+// showed. Pinned in device pixels at the bar's 12 px icon size, the way
+// PixelIcon sizes it:
+// - the vertical sides, an axis-aligned stroke, are at least 2 device pixels;
+// - the 30° edges are 2:1 stairs: their stroke across the edge is the mean
+//   ink per column times cos(atan(1/2)); at least 1.25 device pixels (a
+//   1-pixel stair is 0.89).
+function slopeThickness(bitmap) {
+  const height = bitmap.length, width = bitmap[0].length
+  // Columns between the side columns, upper and lower edges: the ink run
+  // that starts at the column's topmost (and ends at its bottommost) pixel.
+  // The sides are measured below the bar, which starts near half height.
+  let side = 0
+  while (bitmap[Math.floor(height * 0.66)][side] === "#") side++
+  const runs = []
+  for (let x = side; x < width - side; x++) {
+    let t = 0
+    while (!ink(bitmap, x, t)) t++
+    let n = 0
+    while (ink(bitmap, x, t + n)) n++
+    runs.push(n)
+    let b = height - 1
+    while (!ink(bitmap, x, b)) b--
+    let m = 0
+    while (ink(bitmap, x, b - m)) m++
+    runs.push(m)
+  }
+  const mean = runs.reduce((a, r) => a + r, 0) / runs.length
+  return { side: side, across: mean * Math.cos(Math.atan(0.5)) }
+}
+{
+  const w = slopeThickness(Icons.LOGO_SMALL)
+  for (const logo of Icons.LOGOS.small) {
+    const t = slopeThickness(logo)
+    assert.equal(t.side, 2, logo.length + " rows: sides are 2 art pixels")
+    assert.ok(t.across >= 1.25, logo.length + " rows: slopes are " + t.across.toFixed(2) + " art pixels across, want at least 1.25")
+  }
+  // The hero logo keeps the same proportions: its lines, relative to its
+  // height, are no lighter than the bar logo's.
+  for (const logo of Icons.LOGOS.large) {
+    const large = slopeThickness(logo)
+    assert.ok(large.side / logo.length >= 0.12, logo.length + " rows: sides are at least 12 % of the height")
+    assert.ok(large.across / logo.length >= w.across / Icons.LOGO_SMALL.length * 0.9,
+              logo.length + " rows: slopes are about as heavy, for its size, as the bar logo's")
+  }
+}
+
+// Fit (T66): the bar's box follows the user's font size, so the logo must fill
+// any box from 10 to 14 px at every ratio and origin: never cut, never
+// scaled, never under 80 % of the box.
+//
+// Which device pixels a rectangle covers, as the GPU does it without
+// antialiasing: those whose centre is inside. Coordinates snap to 1/256 px
+// first, as GPUs do.
+function covered(from, to) {
+  const snap = (v) => Math.round(v * 256) / 256
+  return [Math.ceil(snap(from) - 0.5), Math.ceil(snap(to) - 0.5)] // [first, end)
+}
+for (const dpr of [1, 1.25, 1.5, 1.75, 2, 3]) {
+  for (let step = 0; step <= 40; step++) {
+    const box = 10 + step / 10
+    const logo = Icons.logoFor("small", Pixel.deviceHeight(box, dpr))
+    const rows = logo.length, columns = logo[0].length
+    for (let o = 0; o < 20; o++) {
+      const origin = 6 + o / 20
+      const label = "box " + box + " ratio " + dpr + " origin " + origin
+      const l = Pixel.layout({ iconSize: box, maxWidth: box, artWidth: columns, artHeight: rows, dpr: dpr,
+                               boxWidth: box, boxHeight: box, sceneX: origin, sceneY: origin })
+      assert.ok(l.paintedHeight >= 0.8 * box, label + ": fills " + (100 * l.paintedHeight / box).toFixed(0) + " %")
+      // Inside the box: the bar scales anything that pokes out of it.
+      for (const [at, painted] of [[l.x, l.paintedWidth], [l.y, l.paintedHeight]])
+        assert.ok(at >= -1e-9 && at + painted <= box + 1e-9, label + ": inside the box")
+      // Every row and column is devicePixel whole device pixels, in sequence.
+      for (const [at, count] of [[l.x, columns], [l.y, rows]]) {
+        let end = null
+        for (let i = 0; i < count; i++) {
+          const [a, b] = covered((origin + at + i * l.pixel) * dpr, (origin + at + (i + 1) * l.pixel) * dpr)
+          assert.equal(b - a, l.devicePixel, label + ": row or column " + i + " is whole")
+          if (end !== null) assert.equal(a, end, label + ": no gap before " + i)
+          end = b
+        }
+      }
+    }
+  }
+}
+// [size, box, ratio, rows, device pixels per art pixel]
+for (const [size, box, dpr, rows, dp] of [
+  ["small", 12, 1, 12, 1], ["small", 12, 2, 12, 2], ["small", 12, 3, 12, 3],
+  ["small", 11, 1, 11, 1], ["small", 11, 2, 11, 2],  // base-size = 11
+  ["small", 10, 3, 10, 3],                           // not 15 rows at 2
+  ["small", 12, 1.25, 15, 1], ["small", 12, 1.5, 16, 1], ["small", 12, 1.75, 10, 2],
+  ["large", 24, 1, 24, 1], ["large", 24, 2, 24, 2],
+  ["large", 22, 1, 22, 1], ["large", 22, 2, 22, 2],
+]) {
+  const label = size + " in " + box + " px at " + dpr
+  const logo = Icons.logoFor(size, Pixel.deviceHeight(box, dpr))
+  assert.equal(logo.length, rows, label + ": rows")
+  assert.equal(Pixel.devicePixelSize(box, box, logo[0].length, rows, dpr), dp, label + ": device px per art px")
+}
+
 // State overlays.
 const expectedOverlays = [
   // [size, logo, gap, scale]
-  ["small", Icons.LOGO_SMALL, 1, 1],
-  ["large", Icons.LOGO_LARGE, 2, 2],
+  ...Icons.LOGOS.small.map((logo) => ["small", logo, 1, 1]),
+  ...Icons.LOGOS.large.map((logo) => ["large", logo, 2, 2]),
 ]
 const glyphNames = ["syncing1", "syncing2", "paused", "signedOut", "attention", "missing"]
 assert.deepEqual(Object.keys(Icons.GLYPHS).sort(), glyphNames.slice().sort(), "one glyph per overlay")
@@ -119,7 +227,7 @@ for (const [size, logo, gap, scale] of expectedOverlays) {
   const logoW = logo[0].length, logoH = logo.length
   for (const name of glyphNames) {
     const o = Icons.OVERLAYS[size][name]
-    const label = size + " " + name
+    const label = size + " " + logo.length + " rows " + name
     const v = Pixel.validate(o)
     assert.deepEqual(v, { ok: true, width: side, height: side, error: "" }, label + " is " + side + " x " + side)
     // It fits the logo's outline-only corner: the corner checked above is 5 x 5
@@ -154,7 +262,8 @@ for (const [size, logo, gap, scale] of expectedOverlays) {
     for (let y = 0; y < logoH; y++) for (let x = 0; x < logoW; x++)
       if (grid[y][x] !== Pixel.TRANSPARENT && (y < logoH - side || x < logoW - side)) kept++
     const total = logo.join("").split("").filter((c) => c === "#").length
-    assert.ok(kept >= 0.7 * total, label + " keeps most of the logo (" + kept + " of " + total + ")")
+    // The 6 x 6 corner is a bigger part of the 10-row logo (0.68).
+    assert.ok(kept >= (logoH < 11 ? 0.65 : 0.7) * total, label + " keeps most of the logo (" + kept + " of " + total + ")")
   }
 }
 
@@ -179,9 +288,9 @@ for (const size of ["small", "large"]) {
     assert.equal(Icons.overlayFor(s, size, 1), Icons.OVERLAYS[size][s], s + " has one frame")
   }
 }
-assert.equal(Icons.logo("small"), Icons.LOGO_SMALL)
-assert.equal(Icons.logo("large"), Icons.LOGO_LARGE)
-assert.equal(Icons.logo("huge"), Icons.LOGO_SMALL, "an unknown size is small")
+assert.equal(Icons.logoFor("huge", 12), Icons.LOGO_SMALL, "an unknown size is small")
+for (const none of [0, 5, NaN, undefined])
+  assert.equal(Icons.logoFor("small", none), Icons.LOGOS.small[0], "the smallest logo for " + none)
 assert.equal(Icons.overlayFor("paused", "huge", 0), Icons.OVERLAYS.small.paused)
 assert.deepEqual(Icons.overlay([], 1, 1), [], "an empty glyph is no overlay")
 

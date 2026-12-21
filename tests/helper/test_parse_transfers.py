@@ -13,6 +13,7 @@ from tresorit_helper.transfers import (
     WARNING_EMPTY_NAME,
     WARNING_INVALID_COUNT,
     WARNING_INVALID_PROGRESS,
+    WARNING_PROGRESS_OUT_OF_RANGE,
     FileTransfer,
     TransferInfo,
     parse_file_transfers,
@@ -33,6 +34,14 @@ class TransfersFixtureTests(unittest.TestCase):
         result = parse_transfers(fixture(scenario, "transfers"), warnings)
         self.assertEqual(warnings, [], scenario)
         return result
+
+    def test_live_transferring(self) -> None:
+        result = self.parse("live-transferring")
+        self.assertEqual(result["Tresor 15"], TransferInfo("syncing", 1, 0))
+        self.assertEqual(len(result), 6)
+        for name, info in result.items():
+            if name != "Tresor 15":
+                self.assertEqual(info, TransferInfo("idle", 0, 0))
 
     def test_idle_live(self) -> None:
         result = self.parse("live")
@@ -201,6 +210,19 @@ class FileTransfersFixtureTests(unittest.TestCase):
             ],
         )
 
+    def test_live_transferring_bare_percent(self) -> None:
+        # Real output (T50): the progress column is a bare whole-number percent.
+        warnings: list[ParseWarning] = []
+        result = parse_file_transfers(fixture("live-transferring", "transfers-files"), warnings)
+        self.assertEqual(warnings, [])
+        self.assertEqual(len(result), 1)
+        row = result[0]
+        self.assertEqual((row.tresor_name, row.file_name, row.status), ("Tresor 15", "file1.mkv", "uploading"))
+        self.assertAlmostEqual(result[0].progress, 0.06)
+        self.assertEqual(
+            parse_file_transfers(fixture("live-transferring", "transfers-files-tresor")), []
+        )
+
     def test_markup_names_are_kept_verbatim(self) -> None:
         self.assertEqual(
             parse_file_transfers(fixture("markup-names", "transfers-files")),
@@ -208,7 +230,7 @@ class FileTransfersFixtureTests(unittest.TestCase):
         )
 
     def test_idle_scenarios_are_empty(self) -> None:
-        for scenario in ("live", "errors", "duplicates", "drive-mounted", "many-tresors"):
+        for scenario in ("live", "errors", "duplicates", "many-tresors"):
             with self.subTest(scenario=scenario):
                 warnings: list[ParseWarning] = []
                 self.assertEqual(parse_file_transfers(fixture(scenario, "transfers-files"), warnings), [])
@@ -260,16 +282,33 @@ class FileTransfersRowTests(unittest.TestCase):
         )
         self.assertEqual(warnings, [])
 
-    def test_bare_numbers_above_one_make_the_table_percent(self) -> None:
+    def test_bare_numbers_are_always_percent(self) -> None:
         def progress(*cells: str) -> list[float | None]:
             text = "".join(f"Docs\tf{i}\tuploading\t{cell}\n" for i, cell in enumerate(cells))
             return [row.progress for row in parse_file_transfers(text)]
 
-        self.assertEqual(progress("0.5", "1.0"), [0.5, 1.0])
-        self.assertEqual(progress("0.5", "42"), [0.005, 0.42])
-        self.assertEqual(progress("1.0", "1.5"), [0.01, 0.015])
-        # Only bare numbers decide; a percent or ratio cell above 1 does not.
-        self.assertEqual(progress("0.5", "42%", "2 MB/4 MB"), [0.5, 0.42, 0.5])
+        # A lone file at 1 % is 1 %, never 100 % (the old fraction guess).
+        self.assertEqual(progress("1"), [0.01])
+        self.assertEqual(progress("0"), [0.0])
+        self.assertEqual(progress("0", "1"), [0.0, 0.01])
+        self.assertEqual(progress("1", "100"), [0.01, 1.0])
+        self.assertEqual(progress("0.5", "1.0"), [0.005, 0.01])
+        self.assertEqual(progress("4", "42%", "2 MB/4 MB"), [0.04, 0.42, 0.5])
+
+    def test_out_of_range_progress_is_clamped_with_warning(self) -> None:
+        warnings: list[ParseWarning] = []
+        text = "Docs\ta\tuploading\t250\nDocs\tb\tuploading\t-5%\nDocs\tc\tuploading\t100\n" \
+            "Docs\td\tuploading\t4 MB/2 MB\n"
+        result = parse_file_transfers(text, warnings)
+        self.assertEqual([row.progress for row in result], [1.0, 0.0, 1.0, 1.0])
+        self.assertEqual(
+            warnings,
+            [
+                ParseWarning(1, WARNING_PROGRESS_OUT_OF_RANGE),
+                ParseWarning(2, WARNING_PROGRESS_OUT_OF_RANGE),
+                ParseWarning(4, WARNING_PROGRESS_OUT_OF_RANGE),
+            ],
+        )
 
     def test_unreadable_progress_keeps_row_with_warning(self) -> None:
         warnings: list[ParseWarning] = []
@@ -309,11 +348,11 @@ class ProgressTests(unittest.TestCase):
         ("100", 1.0),
         ("250", 1.0),
         ("42.5", 0.425),
-        # fraction
-        ("0.42", 0.42),
-        (".5", 0.5),
-        ("0,42", 0.42),
-        ("1.0", 1.0),
+        # bare numbers with a decimal point are percent too
+        ("0.42", 0.0042),
+        (".5", 0.005),
+        ("0,42", 0.0042),
+        ("1.0", 0.01),
         ("0.0", 0.0),
         # sizes
         ("1.2 MB/3.4 MB", 1.2 / 3.4),

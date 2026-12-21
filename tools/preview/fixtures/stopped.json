@@ -16,15 +16,11 @@
   "progress": -1,
   "activeFiles": [],
   "recentFiles": [],
-  "drive": {
-    "mounted": false,
-    "path": "",
-    "pending": false
-  },
   "busy": false,
   "refreshing": false,
   "lastError": null,
   "notice": null,
   "pendingConfirmation": null,
-  "_comment": "daemon stopped; tresor rows unknown"
+  "_comment": "paused (real CLI: daemon unreachable, no daemon process); account not known yet, so no footer",
+  "daemonProcess": false
 }

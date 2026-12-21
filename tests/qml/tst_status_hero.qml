@@ -128,4 +128,17 @@ TestCase {
     fake.progress = -1
     Assert.ok(!bar.visible, "no bar without a known progress")
   }
+
+  // T56: pausing closes the Tresorit app; the switch's tooltip says so.
+  function test_switch_tooltip_warns_that_pausing_closes_the_app() {
+    var running = make("idle")
+    var sw = find(running, function(k) { return k.tooltip !== undefined && k.hint !== undefined })
+    Assert.ok(sw, "switch found")
+    Assert.equal(sw.tooltip, "Pause syncing. This also closes the Tresorit app")
+    Assert.equal(sw.hint, "Pause syncing", "accessible name stays short")
+    var paused = make("stopped")
+    var sw2 = find(paused, function(k) { return k.tooltip !== undefined && k.hint !== undefined })
+    Assert.ok(paused.hasSwitch && !paused.switchOn && !paused.switchBusy, "off and usable while paused")
+    Assert.equal(sw2.tooltip, "Resume syncing")
+  }
 }

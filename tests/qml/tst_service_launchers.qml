@@ -60,14 +60,15 @@ TestCase {
     Assert.deepEqual(launches, [], what + " launches nothing")
   }
 
-  function test_open_and_show_tresor(done) {
+  // A tresor folder is only opened: "Show in Files" opened the same thing
+  // and was removed (T59). Files keep showFileInFiles.
+  function test_open_tresor(done) {
     makeService("idle.json")
     waitFor(loaded, done, function () {
       Assert.equal(service.openTresor("Documents"), true)
-      Assert.equal(service.showTresorInFiles("Documents"), true)
+      Assert.equal(service.showTresorInFiles, undefined, "no showTresorInFiles")
       Assert.deepEqual(launches, [
-        ["uwsm-app", "--", "xdg-open", "/home/u/Tresorit/Documents"],
-        ["uwsm-app", "--", "folio", "/home/u/Tresorit/Documents"]
+        ["uwsm-app", "--", "xdg-open", "/home/u/Tresorit/Documents"]
       ])
       done()
     })
@@ -94,11 +95,10 @@ TestCase {
       launches = []
       expectNoLaunch(service.openTresor("Unusable"), "unusable linked path")
       expectNoLaunch(service.openTresor("Relative"), "relative sync path")
-      expectNoLaunch(service.showTresorInFiles("Option"), "option-like paths")
+      expectNoLaunch(service.openTresor("Option"), "option-like paths")
       expectNoLaunch(service.openTresor("Root"), "root as tresor path")
-      expectNoLaunch(service.showTresorInFiles("Root"), "root as tresor path in files")
       expectNoLaunch(service.openTresor("Photos"), "unknown tresor")
-      expectNoLaunch(service.showTresorInFiles(""), "empty id")
+      expectNoLaunch(service.openTresor(""), "empty id")
       done()
     })
   }
@@ -130,25 +130,6 @@ TestCase {
       expectNoLaunch(service.openFile({ path: 42 }), "non-string path")
       expectNoLaunch(service.openFile(null), "null row")
       expectNoLaunch(service.showFileInFiles(undefined), "undefined row")
-      done()
-    })
-  }
-
-  function test_drive(done) {
-    makeService("idle.json")
-    waitFor(loaded, done, function () {
-      expectNoLaunch(service.openDrive(), "unmounted drive")
-      service.drive = { mounted: true, path: "", pending: false }
-      expectNoLaunch(service.openDrive(), "mounted drive without path")
-      service.drive = { mounted: true, path: "TresoritDrive", pending: false }
-      expectNoLaunch(service.openDrive(), "relative drive path")
-      service.drive = { mounted: true, path: "/", pending: false }
-      expectNoLaunch(service.openDrive(), "root as drive path")
-      service.drive = { mounted: false, path: "/home/u/TresoritDrive", pending: false }
-      expectNoLaunch(service.openDrive(), "path but not mounted")
-      service.drive = { mounted: true, path: "/home/u/TresoritDrive", pending: false }
-      Assert.equal(service.openDrive(), true)
-      Assert.deepEqual(launches, [["uwsm-app", "--", "xdg-open", "/home/u/TresoritDrive"]])
       done()
     })
   }

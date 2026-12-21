@@ -37,6 +37,7 @@ with fake.edit() as state: ...             # locked read-modify-write
 | `FAKE_TRESORIT_ROOT` | `tmpdir` (required by the fake) |
 | `FAKE_TRESORIT_STATE` | the state file (required) |
 | `FAKE_TRESORIT_LOG` | optional; one JSON line per call: `{"argv", "ts", "pid"}` |
+| `TRESORIT_PROC_ROOT` | `tmpdir/proc`: the fake's process list, read by the helper instead of `/proc` |
 
 HOME and the XDG folders are always re-pointed, whatever `base_env` holds.
 `XDG_RUNTIME_DIR`, `WAYLAND_DISPLAY`, `HYPRLAND_INSTANCE_SIGNATURE` and
@@ -64,7 +65,7 @@ stderr, before touching anything:
 - a missing or relative `FAKE_TRESORIT_ROOT`, `/`, or a root that contains
   the real home folder;
 - a state file or call log outside the root;
-- a `sync --path` or `drive --mount` path (after resolving symlinks) outside
+- a `sync --path` path (after resolving symlinks) outside
   the root, or the root itself;
 - a state file, state lock or call log that is a symlink. They are opened
   with `O_NOFOLLOW`, and the state path is checked again after any delay,
@@ -73,7 +74,8 @@ stderr, before touching anything:
 Scenario paths like `/home/u/Tresorit/Documents` are only strings until
 `fake.materialize_sync_paths()` moves them to `tmpdir/home/Tresorit/...`
 (other roots go to `tmpdir/sync/<n>-<name>`, numbered so equal names stay
-apart) and creates the folders. It moves the Drive path the same way.
+apart) and creates the folders. It moves the `drive` path (the status
+line's Drive mount path) the same way.
 Recent-files tests need this. Every target is normalised and symlink-resolved
 and must lie strictly inside `tmpdir`. A path like `/home/u/../../x` raises
 `ValueError`, and then nothing is created or changed.
@@ -84,11 +86,23 @@ traceback, no stray `.lock`), so it can't be mistaken for a CLI error.
 ## Scenarios
 
 `scenarios/<name>.json` are starting states, one per folder in
-`tests/fixtures/cli/` (`error-codes` excepted; use `fail()` for that). For each
+`tests/fixtures/cli/` (`error-codes` and `unexpected-error` excepted; use
+`fail()` or `respond()` for those). For each
 one, `-p status`, `-p tresors`, `-p transfers` and `-p transfers --files`
 print the fixture's stdout byte for byte with the same exit code.
 `test_fake_cli.py` checks this. `live` also covers the `--tresor` variants,
 `logging --status` and `proxy --status`.
+
+### Process list (`tmpdir/proc`)
+
+The real CLI prints `Tresorit daemon: unreachable` both while paused and
+while the daemon is starting or hung; the helper tells them apart by looking
+for a `tresorit-daemon` process. After every call, and on every state change
+through `FakeCli`, the fake lays out `tmpdir/proc` like `/proc`: `uptime`, a
+`tresorit` app process (pid 4241, which must never count; each process has
+`comm`, `cmdline`, `stat` and a `status` with this user's `Uid:`) and, while
+`running` is true, a `tresorit-daemon` process (pid 4242) whose start time
+is `daemonStartedAt` (unix time; `start` sets it, default an hour ago).
 
 `stopped` and `signed-out` hold the small default tresor set (Documents,
 Photos, Shared Projects). The CLI hides it in those states, but `start` or
@@ -101,7 +115,10 @@ Photos, Shared Projects). The CLI hides it in those states, but `start` or
   "running": true,
   "account": "user@example.com",          // null = signed out
   "restriction": "Normal",
-  "drive": "",                            // Drive mount path, "" = not mounted
+  "drive": "",                            // status's Drive mount path line, "" = none (a sync path may not overlap it)
+  "reachable": false,                     // optional: process runs, status says unreachable
+  "daemonStartedAt": 1766150000.0,        // optional: daemon start (unix time) for tmpdir/proc
+  "tresorsLoaded": 2,                     // optional: `tresors` lists only the first N
   "tresors": [
     {"name": "Projects", "id": "id1",     // id optional, defaults to name
      "syncPath": "/home/u/Tresorit/Projects (id1)",   // null = not synced
@@ -158,11 +175,14 @@ the fake exit 2 if written into the state by hand.
 
 ### Raw output for cases the state can't express
 
-The state only knows "running" and "not running", and every synced tresor
-gets a transfers row. For anything else, replace the output with `respond()`:
+Besides `running`, the state knows `"reachable": false` (the daemon
+process runs but `status` says `unreachable`: starting or hung) and
+`"tresorsLoaded": N` (`tresors` lists only the first N tresors, like a
+daemon that is still loading them). Every synced tresor gets a transfers
+row. For anything else, replace the output with `respond()`:
 
 ```python
-# A daemon state other than running / not running:
+# A daemon state other than running / unreachable:
 fake.respond("status", "Tresorit daemon:\tstarting\nDrive mount path:\t-\n"
                        "Logged in as:\t-\nRestriction state:\t-\n")
 # A synced tresor (Photos) with no transfers row:
@@ -179,13 +199,11 @@ specific) when both are called.
 
 | command | rules |
 |---|---|
-| `status` | always works; hides account, Drive and restriction while stopped, and Drive and restriction while signed out |
+| `status` | always works; `Tresorit daemon: unreachable` with `-` everywhere else while stopped (the real CLI's output, T50) or while `"reachable": false`; hides Drive and restriction while signed out |
 | `tresors`, `transfers [--files] [--tresor X]` | need the daemon (`CLIDaemonNotRunning`), then an account (`CLINotLoggedIn`); `--tresor` of an unsynced tresor → `CLITresorNotSynced` (*assumed*) |
-| `start`, `stop` | always succeed, also when already in that state |
+| `start`, `stop` | always succeed, also when already in that state; both clear `reachable`, `start` from stopped sets `daemonStartedAt` |
 | `sync --start X --path P` | `CLIAlreadySynced`; P missing, relative, not a directory, not writable or overlapping Drive → `CLIInvalidSyncPath`; P overlapping another synced tresor → `CLICantSyncTresor`; no `--path` → `CLIInvalidSyncPath` (*assumed*) |
 | `sync --stop X` | not synced → `CLITresorNotSynced`; drops its active files |
-| `drive --mount P` | creates P if its parent exists; relative, parent missing or inside a synced tresor → `CLIInvalidDriveMountPath`; remounts if mounted |
-| `drive --unmount` | always succeeds when signed in |
 | `logout [--unlink]` | `--unlink` also clears every `syncPath` and sets `unlinked`; `--wipe` is refused with exit 2 |
 | `login --email E --password-on-stdin [--totp T]`, `login --sso` | need the daemon; `CLIAlreadyLoggedIn`; reads the password line, then the 2FA line if needed; sets the account |
 | `logging --status`, `proxy --status` | need the daemon |

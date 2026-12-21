@@ -171,28 +171,22 @@
   "progress": -1,
   "activeFiles": [],
   "recentFiles": [],
-  "drive": {
-    "mounted": false,
-    "path": "",
-    "pending": false
-  },
   "busy": false,
   "refreshing": false,
   "lastError": null,
   "notice": null,
   "pendingConfirmation": null,
-  "_comment": "the folder chooser failed (T43): the panel's own notice replaces the hero meta, in the urgent colour; the cursor is back on the button that asked",
+  "_comment": "the folder chooser failed (T43): the panel's own notice replaces the hero meta, in the urgent colour; the cursor is back on the icon that asked",
   "ui": {
     "localNotice": {
       "messageKey": "tresor.pickerFailed",
       "message": "Couldn't open the folder chooser",
       "urgent": true
     },
-    "expandedTresorId": "Archive",
     "cursor": {
       "section": "rows",
-      "id": "Archive",
-      "part": "custom"
+      "id": "Documents",
+      "part": "change"
     }
   }
 }

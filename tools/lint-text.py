@@ -5,7 +5,7 @@
     python3 tools/lint-text.py --audit [--omarchy-ui DIR]
 
 With no FILE it lints the plugin's own QML: the repo root *.qml and ui/**/*.qml,
-without tests/ and the legacy v1 files in LEGACY_V1_FILES. Findings print as
+without tests/. Findings print as
 file:line: [rule] message, and the exit status is 1 when there are any.
 
 Rules
@@ -98,10 +98,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-
-# v1 files that set textFormat nowhere. T47 replaces Panel.qml (drop it from
-# here then); T48 deletes the rest and this constant.
-LEGACY_V1_FILES = frozenset({"Panel.qml", "TresoritIcon.qml"})
 
 SUPPRESS = "lint-text: trusted"
 
@@ -802,7 +798,7 @@ def lint_source(src: str, path: str, sinks: dict[str, dict[str, str]]) -> list[F
 
 
 def default_files(root: Path) -> list[Path]:
-    files = [p for p in sorted(root.glob("*.qml")) if p.name not in LEGACY_V1_FILES]
+    files = sorted(root.glob("*.qml"))
     files += sorted((root / "ui").glob("**/*.qml"))
     return [p for p in files if "tests" not in p.relative_to(root).parts]
 

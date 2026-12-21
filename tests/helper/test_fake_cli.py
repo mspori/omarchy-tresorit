@@ -69,7 +69,7 @@ class FakeCliCase(unittest.TestCase):
 
 class FixtureParityTest(FakeCliCase):
     def test_every_fixture_scenario_has_a_starting_state(self) -> None:
-        folders = {path.name for path in FIXTURES.iterdir() if path.is_dir()} - {"error-codes"}
+        folders = {path.name for path in FIXTURES.iterdir() if path.is_dir()} - {"error-codes", "unexpected-error"}
         self.assertEqual(folders, set(scenario_names()))
 
     def test_output_matches_fixtures(self) -> None:
@@ -126,8 +126,36 @@ class DaemonAndAccountTest(FakeCliCase):
         self.assertEqual(fake.run("-p", "status").stdout, fixture("live", "status")[0])
         self.assertEqual(fake.run("-p", "tresors").stdout, fixture("live", "tresors")[0])
 
+    def test_proc_follows_the_daemon(self) -> None:
+        # The helper tells paused from hung by this (TRESORIT_PROC_ROOT).
+        fake = self.fake()
+        proc = Path(fake.env["TRESORIT_PROC_ROOT"])
+        daemon = proc / "4242" / "comm"
+        self.assertEqual(daemon.read_text(), "tresorit-daemon\n")
+        self.assertEqual((proc / "4241" / "comm").read_text(), "tresorit\n")  # the app never counts
+        self.assertOk(fake.run("stop"))
+        self.assertFalse(daemon.exists())
+        self.assertOk(fake.run("start"))
+        self.assertTrue(daemon.exists())
+        fake.update(running=False)  # state edits from the test update it too
+        self.assertFalse(daemon.exists())
+
+    def test_unreachable_while_the_process_runs(self) -> None:
+        fake = self.fake()
+        fake.update(reachable=False)
+        self.assertTrue(fake.run("-p", "status").stdout.startswith("Tresorit daemon:\tunreachable\n"))
+        self.assertCliError(fake.run("-p", "tresors"), "CLIDaemonNotRunning")
+        self.assertTrue((Path(fake.env["TRESORIT_PROC_ROOT"]) / "4242").is_dir())
+
+    def test_tresors_loaded_lists_the_first_n(self) -> None:
+        fake = self.fake()
+        full = fake.run("-p", "tresors").stdout.splitlines()
+        fake.update(tresorsLoaded=2)
+        self.assertEqual(fake.run("-p", "tresors").stdout.splitlines(), full[:2])
+
     def test_logout_keeps_sync_config_and_login_restores_it(self) -> None:
-        fake = self.fake("drive-mounted")
+        fake = self.fake("syncing")
+        fake.update(drive="/home/u/TresoritDrive")
         self.assertOk(fake.run("logout"))
         self.assertEqual(fake.run("-p", "status").stdout, fixture("signed-out", "status")[0])
         self.assertCliError(fake.run("-p", "transfers"), "CLINotLoggedIn")
@@ -138,7 +166,7 @@ class DaemonAndAccountTest(FakeCliCase):
         self.assertOk(result)
         self.assertIn("Logged in as:\tuser@example.com\n", fake.run("-p", "status").stdout)
         self.assertIn("Drive mount path:\t-\n", fake.run("-p", "status").stdout)
-        self.assertEqual(fake.run("-p", "tresors").stdout, fixture("drive-mounted", "tresors")[0])
+        self.assertEqual(fake.run("-p", "tresors").stdout, fixture("syncing", "tresors")[0])
 
     def test_unlink_clears_sync_paths(self) -> None:
         fake = self.fake()
@@ -253,7 +281,6 @@ class SyncTest(FakeCliCase):
         target = self.make_dir("t")
         fake = self.fake("stopped")
         self.assertCliError(fake.run("sync", "--start", "Shared Projects", "--path", target), "CLIDaemonNotRunning")
-        self.assertCliError(fake.run("drive", "--unmount"), "CLIDaemonNotRunning")
         fake = FakeCli(self.root / "second", "signed-out")
         self.assertCliError(fake.run("sync", "--stop", "Documents"), "CLINotLoggedIn")
 
@@ -263,28 +290,6 @@ class SyncTest(FakeCliCase):
         files = fake.run("-p", "transfers", "--files", "--tresor", "Photos").stdout
         self.assertEqual(len(files.splitlines()), 2)
         self.assertCliError(fake.run("-p", "transfers", "--tresor", "Shared Projects"), "CLITresorNotSynced")
-
-
-class DriveTest(FakeCliCase):
-    def test_mount_creates_folder_and_unmount(self) -> None:
-        fake = self.fake()
-        mount = self.root / "TresoritDrive"
-        self.assertOk(fake.run("drive", "--mount", str(mount)))
-        self.assertTrue(mount.is_dir())
-        self.assertIn(f"Drive mount path:\t{mount}\n", fake.run("-p", "status").stdout)
-        self.assertOk(fake.run("drive", "--unmount"))
-        self.assertIn("Drive mount path:\t-\n", fake.run("-p", "status").stdout)
-
-    def test_invalid_mount_paths(self) -> None:
-        fake = self.fake()
-        synced = self.make_dir("synced")
-        data = fake.state()
-        data["tresors"][2]["syncPath"] = synced
-        fake.set_state(data)
-        for path in ("relative", str(self.root / "no" / "parent"), f"{synced}/drive"):
-            with self.subTest(path=path):
-                self.assertCliError(fake.run("drive", "--mount", path), "CLIInvalidDriveMountPath")
-        self.assertEqual(fake.state()["drive"], "")
 
 
 class ScriptingTest(FakeCliCase):
@@ -366,7 +371,7 @@ class ScriptingTest(FakeCliCase):
 
     def test_usage_errors(self) -> None:
         fake = self.fake()
-        for args in (["bogus"], ["sync", "--start", "Documents", "--stop", "Documents"], ["drive"], ["status", "--nope"]):
+        for args in (["bogus"], ["sync", "--start", "Documents", "--stop", "Documents"], ["status", "--nope"]):
             with self.subTest(args=args):
                 result = fake.run(*args)
                 self.assertEqual(result.returncode, 2)
@@ -431,15 +436,6 @@ class SandboxTest(FakeCliCase):
         base = {"PATH": os.pathsep.join([str(with_cli), "/opt/Tresorit/bin", str(plain), "/usr/bin"])}
         fake = FakeCli(self.root / "sandbox", "live", base_env=base)
         self.assertEqual(fake.env["PATH"], os.pathsep.join([str(plain), "/usr/bin"]))
-
-    def test_drive_mount_outside_is_refused(self) -> None:
-        fake = self.fake()
-        sibling = os.path.join(os.path.dirname(self.outside()), "fake-sibling-drive")
-        for path in (sibling, "/"):
-            with self.subTest(path=path):
-                self.assertRefused(fake.run("drive", "--mount", path))
-        self.assertFalse(os.path.exists(sibling))
-        self.assertEqual(fake.state()["drive"], "")
 
     def test_sync_path_outside_is_refused(self) -> None:
         fake = self.fake("restricted")
@@ -626,7 +622,8 @@ class HelperApiTest(FakeCliCase):
         self.assertIn("Photos\t", fake.run("-p", "transfers").stdout)  # rule used up
 
     def test_materialize_sync_paths(self) -> None:
-        fake = self.fake("drive-mounted")
+        fake = self.fake("syncing")
+        fake.update(drive="/home/u/TresoritDrive")
         moved = fake.materialize_sync_paths()
         home = fake.env["HOME"]
         self.assertEqual(
@@ -662,7 +659,7 @@ class Revision2Test(FakeCliCase):
     def test_materialize_refuses_dotdot_escapes(self) -> None:
         for field in ("syncPath", "drive"):
             with self.subTest(field=field):
-                fake = self.box("drive-mounted")
+                fake = self.box("syncing")
                 with fake.edit() as data:
                     if field == "drive":
                         data["drive"] = "/home/u/../../escaped-drive"
@@ -678,7 +675,7 @@ class Revision2Test(FakeCliCase):
                 self.assertEqual(fake.state(), before)
 
     def test_materialize_refuses_symlink_escapes(self) -> None:
-        fake = self.box("drive-mounted")
+        fake = self.box("syncing")
         outside = self.root / "outside"
         outside.mkdir()
         (fake.home / "Tresorit").symlink_to(outside)

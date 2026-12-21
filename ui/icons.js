@@ -8,58 +8,186 @@
 // hexagon). The bottom-right 5 x 5 corner holds only outline, so a state
 // overlay can sit there with a knockout gap and the logo still reads.
 
-// Bar size: 12 rows, to fill Style.bar.iconSize (12 px) with whole device
-// pixels. 1-pixel lines.
-var LOGO_SMALL = [
-  ".....#.....",
-  "...##.##...",
-  ".##....###.",
-  "#....##...#",
-  "#..##.....#",
-  "###.......#",
-  "#.........#",
-  "#.........#",
-  "#.........#",
-  ".##.....##.",
-  "...##.##...",
-  ".....#.....",
-]
+// Each logo comes in several heights, one bitmap per row count, smallest
+// first; logoFor() picks the one that fills the box best at a whole number of
+// device pixels per art pixel. One height isn't enough: the shell scales
+// its bar and font sizes with the user's font size (Style.bar.iconSize is 12
+// only at the default font size, 11 at `base-size = 11`), and a 12-row logo in
+// an 11 px box is either cut or, at ratio 2, half size (T66).
+//
+// small, for the bar: every height from 10 to 16 rows. From 10 device pixels
+// up, one of them times a whole number fills at least 80 % of the box.
+// Heavier than "1-pixel lines" so it holds its own next to the bar's
+// Nerd Font glyphs (T64): the vertical sides are 2 pixels wide, and the 30°
+// edges and the bar are stairs of overlapping 3-pixel runs, so every column
+// of a slope holds one or two pixels. Full 2-pixel slopes fill the inside at
+// this size and the hexagon reads as a blob.
+//
+// large, for the hero: about double, 3-pixel lines (3 rows on the slopes and
+// the bar, 3 columns on the sides), so its weight matches the bar logo's
+// (T64). Its box is Style.font.display: 24 px at the default font size, 22 at
+// `base-size = 11`.
+var LOGOS = {
+  small: [[
+    "...###...",
+    ".###.###.",
+    "##...####",
+    "##.###.##",
+    "###....##",
+    "##.....##",
+    "##.....##",
+    "##.....##",
+    ".###.###.",
+    "...###...",
+  ], [
+    "....###....",
+    "..###.###..",
+    "###....####",
+    "##...###.##",
+    "##.###...##",
+    "####.....##",
+    "##.......##",
+    "##.......##",
+    "###.....###",
+    "..###.###..",
+    "....###....",
+  ], [
+    "....###....",
+    "..###.###..",
+    "###....####",
+    "##...###.##",
+    "##.###...##",
+    "####.....##",
+    "##.......##",
+    "##.......##",
+    "##.......##",
+    "###.....###",
+    "..###.###..",
+    "....###....",
+  ], [
+    "....###....",
+    "..###.###..",
+    "###....####",
+    "##...###.##",
+    "##.###...##",
+    "####.....##",
+    "##.......##",
+    "##.......##",
+    "##.......##",
+    "##.......##",
+    "###.....###",
+    "..###.###..",
+    "....###....",
+  ], [
+    "....####....",
+    "..###..###..",
+    "###....#####",
+    "##...###..##",
+    "##.###....##",
+    "####......##",
+    "##........##",
+    "##........##",
+    "##........##",
+    "##........##",
+    "##........##",
+    "###......###",
+    "..###..###..",
+    "....####....",
+  ], [
+    ".....###.....",
+    "...###.###...",
+    ".###.....###.",
+    "##.....###.##",
+    "##...###...##",
+    "##.###.....##",
+    "####.......##",
+    "##.........##",
+    "##.........##",
+    "##.........##",
+    "##.........##",
+    "##.........##",
+    ".###.....###.",
+    "...###.###...",
+    ".....###.....",
+  ], [
+    ".....####.....",
+    "...###..###...",
+    ".###.....####.",
+    "##.....###..##",
+    "##...###....##",
+    "##.###......##",
+    "####........##",
+    "##..........##",
+    "##..........##",
+    "##..........##",
+    "##..........##",
+    "##..........##",
+    "##..........##",
+    ".###......###.",
+    "...###..###...",
+    ".....####.....",
+  ]],
+  large: [[
+    ".........###.........",
+    ".......#######.......",
+    ".....###########.....",
+    "...######...######...",
+    ".######.......######.",
+    "#####.......#########",
+    "###.......######..###",
+    "###.....######....###",
+    "###...######......###",
+    "###.######........###",
+    "########..........###",
+    "######............###",
+    "####..............###",
+    "###...............###",
+    "###...............###",
+    "###...............###",
+    "#####...........#####",
+    ".######.......######.",
+    "...######...######...",
+    ".....###########.....",
+    ".......#######.......",
+    ".........###.........",
+  ], [
+    "..........###..........",
+    "........#######........",
+    "......###########......",
+    "....######...######....",
+    "..######.......######..",
+    "######........#########",
+    "####........######.####",
+    "###.......######....###",
+    "###.....######......###",
+    "###...######........###",
+    "###.######..........###",
+    "########............###",
+    "######..............###",
+    "####................###",
+    "###.................###",
+    "###.................###",
+    "###.................###",
+    "####...............####",
+    "######...........######",
+    "..######.......######..",
+    "....######...######....",
+    "......###########......",
+    "........#######........",
+    "..........###..........",
+  ]],
+}
 
-// Hero size: about double, 2-pixel lines.
-var LOGO_LARGE = [
-  "..........###..........",
-  "........#######........",
-  "......####...####......",
-  "....####.......####....",
-  "..####..........#####..",
-  "####..........####.####",
-  "##..........####.....##",
-  "##........####.......##",
-  "##......####.........##",
-  "##....####...........##",
-  "##..####.............##",
-  "######...............##",
-  "####.................##",
-  "##...................##",
-  "##...................##",
-  "##...................##",
-  "##...................##",
-  "##...................##",
-  "####...............####",
-  "..####...........####..",
-  "....####.......####....",
-  "......####...####......",
-  "........#######........",
-  "..........###..........",
-]
+// The logos at the default font size.
+var LOGO_SMALL = LOGOS.small[2]
+var LOGO_LARGE = LOGOS.large[1]
 
 // State overlays (T26). Each glyph is 5 x 5, drawn with "#" on ".". It
 // sits in the logo's bottom-right corner; overlay() turns it into a
 // PixelIcon overlay that also clears the logo under the glyph's whole box
 // and a gap above and left of it, so logo lines never touch the glyph.
 // Small overlays are the glyph with a 1-pixel gap (6 x 6); large ones are the
-// glyph at double size with a 2-pixel gap (12 x 12), matching LOGO_LARGE's
-// 2-pixel lines.
+// glyph at double size with a 2-pixel gap (12 x 12).
 var GLYPH_SIZE = 5
 
 var GLYPHS = {
@@ -174,8 +302,24 @@ function normaliseSize(size) {
   return size === "large" ? "large" : "small"
 }
 
-function logo(size) {
-  return normaliseSize(size) === "large" ? LOGO_LARGE : LOGO_SMALL
+// The logo for a box `available` device pixels high (Pixel.deviceHeight()):
+// the one that is tallest when drawn at the largest whole number of device
+// pixels per art pixel that fits; of equally tall ones, the one with the
+// larger pixels, which keeps the lines' weight. The smallest logo when none
+// fits or the height is unknown.
+function logoFor(size, available) {
+  var family = LOGOS[normaliseSize(size)]
+  var best = family[0]
+  var bestHeight = 0
+  for (var i = 0; i < family.length; i++) {
+    var rows = family[i].length
+    var height = Math.floor(available / rows) * rows
+    if (height > bestHeight) {
+      best = family[i]
+      bestHeight = height
+    }
+  }
+  return best
 }
 
 function colourRole(status) {
@@ -194,6 +338,7 @@ function overlayFor(status, size, frame) {
 
 if (typeof module !== "undefined") {
   module.exports = {
+    LOGOS: LOGOS,
     LOGO_SMALL: LOGO_SMALL,
     LOGO_LARGE: LOGO_LARGE,
     GLYPH_SIZE: GLYPH_SIZE,
@@ -204,7 +349,7 @@ if (typeof module !== "undefined") {
     overlay: overlay,
     normaliseStatus: normaliseStatus,
     normaliseSize: normaliseSize,
-    logo: logo,
+    logoFor: logoFor,
     colourRole: colourRole,
     overlayFor: overlayFor,
   }

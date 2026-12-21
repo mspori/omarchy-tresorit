@@ -6,7 +6,14 @@
      "accounts": {"<accountKey>": {
          "syncPaths": {"<tresorId>": "/abs/path"},
          "tresorCache": {"rows": [{"id", "name", "rawName", "syncPath"}],
-                         "savedAt": "2026-12-19T10:00:00Z"}}}}
+                         "savedAt": "2026-12-19T10:00:00Z"},
+         "syncedFiles": [{"tresorId", "path", "direction", "syncedTs"}],
+         "watchedFiles": {"seenTs": 1766150000,
+                          "files": [{"tresorId", "fileName", "direction"}]}}}}
+
+``syncedFiles`` and ``watchedFiles`` hold file names (T58, see
+``tresorit_helper/synced.py``): both are capped, and only the signed-in
+account's are ever kept (:meth:`StateStore.keep_recent_only_for`).
 
 Every access goes through :class:`StateStore`, which holds an ``fcntl`` lock on
 ``state.lock`` for its whole lifetime::
@@ -43,7 +50,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 from types import TracebackType
-from typing import Any
+from typing import Any, Callable
 
 PLUGIN_ID = "mspori.tresorit"
 LEGACY_PLUGIN_ID = "michaelspori.tresorit"
@@ -57,6 +64,13 @@ LOCK_TIMEOUT_SECONDS = 5.0
 LOCK_RETRY_SECONDS = 0.05
 STALE_TEMP_SECONDS = 60
 CACHE_ROW_KEYS = ("id", "name", "rawName", "syncPath")
+# Files seen finishing a transfer (newest first) and files seen transferring
+# (contracts §8, T58). Small caps: these are file names in a plain file.
+SYNCED_FILES_CAP = 50
+WATCHED_FILES_CAP = 200
+DIRECTIONS = ("upload", "download", "")
+# Seconds since the epoch: 0 < ts < year 10000.
+_MAX_TS = 253_402_300_799
 
 UNAVAILABLE = "plugin.stateUnavailable"
 WRITE_FAILED = "plugin.stateWriteFailed"
@@ -159,6 +173,70 @@ def clean_cache(raw: object) -> dict[str, Any] | None:
     }
 
 
+def _clean_ts(value: object) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 < value <= _MAX_TS:
+        return None
+    return value
+
+
+def _clean_direction(value: object) -> str:
+    return value if isinstance(value, str) and value in DIRECTIONS else ""
+
+
+def clean_synced_files(raw: object) -> list[dict[str, Any]]:
+    """Valid entries, newest first, one per path, at most SYNCED_FILES_CAP."""
+    if not isinstance(raw, list):
+        return []
+    entries: list[dict[str, Any]] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        tresor_id, path, ts = item.get("tresorId"), item.get("path"), _clean_ts(item.get("syncedTs"))
+        if not isinstance(tresor_id, str) or not tresor_id or ts is None:
+            continue
+        if not isinstance(path, str) or "\0" in path or not os.path.isabs(path):
+            continue
+        entries.append({
+            "tresorId": tresor_id,
+            "path": path,
+            "direction": _clean_direction(item.get("direction")),
+            "syncedTs": ts,
+        })
+    entries.sort(key=lambda entry: entry["syncedTs"], reverse=True)  # stable: ties keep order
+    seen: set[str] = set()
+    unique = []
+    for entry in entries:
+        if entry["path"] not in seen:
+            seen.add(entry["path"])
+            unique.append(entry)
+    return unique[:SYNCED_FILES_CAP]
+
+
+def clean_watched_files(raw: object) -> dict[str, Any] | None:
+    """``{"seenTs", "files"}`` with valid, unique files (at most WATCHED_FILES_CAP), or None."""
+    if not isinstance(raw, dict):
+        return None
+    seen_ts = _clean_ts(raw.get("seenTs"))
+    files_raw = raw.get("files")
+    if seen_ts is None or not isinstance(files_raw, list):
+        return None
+    files: list[dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for item in files_raw:
+        if not isinstance(item, dict):
+            continue
+        tresor_id, name = item.get("tresorId"), item.get("fileName")
+        if not isinstance(tresor_id, str) or not tresor_id:
+            continue
+        if not isinstance(name, str) or not name or "\0" in name or (tresor_id, name) in seen:
+            continue
+        seen.add((tresor_id, name))
+        files.append({"tresorId": tresor_id, "fileName": name, "direction": _clean_direction(item.get("direction"))})
+        if len(files) >= WATCHED_FILES_CAP:
+            break
+    return {"seenTs": seen_ts, "files": files} if files else None
+
+
 def clean_account(raw: object) -> dict[str, Any] | None:
     """A normalised account bucket, or None when it holds nothing."""
     if not isinstance(raw, dict):
@@ -170,6 +248,12 @@ def clean_account(raw: object) -> dict[str, Any] | None:
     cache = clean_cache(raw.get("tresorCache"))
     if cache is not None:
         bucket["tresorCache"] = cache
+    synced = clean_synced_files(raw.get("syncedFiles"))
+    if synced:
+        bucket["syncedFiles"] = synced
+    watched = clean_watched_files(raw.get("watchedFiles"))
+    if watched is not None:
+        bucket["watchedFiles"] = watched
     return bucket or None
 
 
@@ -656,6 +740,87 @@ class StateStore:
         if current is not None and current["rows"] == clean:
             return
         bucket["tresorCache"] = {"rows": clean, "savedAt": utc_now()}
+
+    # recent sync history (T58)
+
+    def synced_files(self, account: str) -> list[dict[str, Any]]:
+        """Files seen finishing a transfer, newest first (copies)."""
+        return [dict(entry) for entry in clean_synced_files(self._bucket(account).get("syncedFiles"))]
+
+    def set_synced_files(self, account: str, entries: list[dict[str, Any]]) -> None:
+        """Replace the list (cleaned: newest first, one per path, capped)."""
+        clean = clean_synced_files(entries)
+        bucket = self._bucket(account, create=bool(clean))
+        if clean:
+            bucket["syncedFiles"] = clean
+        else:
+            bucket.pop("syncedFiles", None)
+        self._prune(account)
+
+    def add_synced_files(self, account: str, entries: list[dict[str, Any]]) -> None:
+        """Put ``entries`` in front; an older entry for the same path goes, the oldest past the cap too."""
+        self.set_synced_files(account, list(entries) + self.synced_files(account))
+
+    def watched_files(self, account: str) -> dict[str, Any] | None:
+        """``{"seenTs", "files": [{"tresorId", "fileName", "direction"}]}`` (a copy), or None."""
+        watched = clean_watched_files(self._bucket(account).get("watchedFiles"))
+        return None if watched is None else {"seenTs": watched["seenTs"], "files": [dict(f) for f in watched["files"]]}
+
+    def set_watched_files(self, account: str, watched: dict[str, Any] | None) -> None:
+        clean = clean_watched_files(watched)
+        bucket = self._bucket(account, create=clean is not None)
+        if clean is not None:
+            bucket["watchedFiles"] = clean
+        else:
+            bucket.pop("watchedFiles", None)
+        self._prune(account)
+
+    def forget_recent_tresors(self, account: str, keep: Callable[[str], bool]) -> None:
+        """Drop synced and watched files of every tresor id ``keep`` refuses."""
+        synced = self.synced_files(account)
+        kept = [entry for entry in synced if keep(entry["tresorId"])]
+        if kept != synced:
+            self.set_synced_files(account, kept)
+        watched = self.watched_files(account)
+        if watched is not None:
+            files = [item for item in watched["files"] if keep(item["tresorId"])]
+            if files != watched["files"]:
+                self.set_watched_files(account, {"seenTs": watched["seenTs"], "files": files})
+
+    def forget_recent(self, account: str) -> None:
+        """Drop the account's synced and watched files (sign-out, unlink)."""
+        self.set_synced_files(account, [])
+        self.set_watched_files(account, None)
+
+    def any_watched(self) -> bool:
+        """Whether any account has watched files."""
+        self._check_open()
+        return any("watchedFiles" in bucket for bucket in self._state["accounts"].values())
+
+    def clear_watched(self) -> None:
+        """Drop every account's watched files: the daemon stopped, became
+        unreachable or nobody is signed in, so transfers seen before may
+        have been cut off rather than finished."""
+        self._check_open()
+        accounts = self._state["accounts"]
+        for key in list(accounts):
+            accounts[key].pop("watchedFiles", None)
+            if not accounts[key]:
+                accounts.pop(key)
+
+    def keep_recent_only_for(self, account: str) -> None:
+        """Forget every other account's synced and watched files (an account change)."""
+        self._check_open()
+        current = account_key(account)
+        accounts = self._state["accounts"]
+        for key in list(accounts):
+            if key == current:
+                continue
+            bucket = accounts[key]
+            bucket.pop("syncedFiles", None)
+            bucket.pop("watchedFiles", None)
+            if not bucket:
+                accounts.pop(key)
 
     # writing
 

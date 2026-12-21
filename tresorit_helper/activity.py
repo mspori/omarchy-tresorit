@@ -17,8 +17,14 @@ stays the same.
 `status` is part of the round trip because `activity` takes no arguments
 (contracts §2) and the cache is kept per account: the account comes from it.
 
-`recent` finds the files modified most recently in the synced tresor folders
-(`recent.scan_recent`), using the same cache for the folder list.
+`activity` also remembers which files it saw transferring, and records the
+ones a later poll no longer lists as synced (`synced.observe`, T58). The
+state file is only written (exclusive lock) when that changes.
+
+`recent` lists those synced files first, newest sync first, then fills up
+with the files changed most recently (later of mtime and ctime) in the
+synced tresor folders (`recent.scan_recent`), using the same cache for the
+folder list.
 
 Both print a top-level object, not the action envelope. A stopped daemon,
 nobody signed in or an unreachable daemon is `ok:true` with empty lists:
@@ -37,7 +43,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from . import cli, paths, protocol, recent, state
+from . import cli, daemon_process, paths, protocol, recent, state, synced
 from .errors import PluginError, from_cli_error
 from .parse import ParseError, ParseWarning, StatusInfo, TresorRow, parse_status, parse_tresors
 from .snapshot import match_transfers
@@ -180,24 +186,42 @@ class _Cache:
     misses: dict[str, Any]
 
 
-def _read_cache(account: str, command: str) -> _Cache | None:
-    """The cached tresor rows and recent misses (shared lock, never written), or None."""
+@dataclass
+class _Read:
+    cache: _Cache | None
+    watched: dict[str, Any] | None
+    ok: bool  # False: the state file couldn't be read
+
+
+def _read_state(account: str, command: str) -> _Read:
+    """The cached tresor rows, recent misses and watched files (shared lock, never written)."""
     try:
         with state.StateStore(shared=True) as store:
             cache = store.tresor_cache(account)
             misses = _read_misses() if cache is not None else {}
+            watched = store.watched_files(account)
     except state.StateUnavailable as error:
         _log(command, f"tresor cache unreadable: {error}")
-        return None
+        return _Read(None, None, False)
     if cache is None:
-        return None
-    return _Cache(_rows_from_cache(cache), cache["savedAt"], misses)
+        return _Read(None, watched, True)
+    return _Read(_Cache(_rows_from_cache(cache), cache["savedAt"], misses), watched, True)
 
 
-def _write_cache(account: str, rows: Sequence[TresorRow], command: str, labels: Sequence[str] = ()) -> None:
+def _read_cache(account: str, command: str) -> _Cache | None:
+    """The cached tresor rows and recent misses (shared lock, never written), or None."""
+    return _read_state(account, command).cache
+
+
+def _write_cache(
+    account: str, rows: Sequence[TresorRow], command: str, labels: Sequence[str] = (), young: bool = False
+) -> None:
     """Refresh the tresor cache, and note which `labels` it still lacks.
 
-    Failure only costs a `tresors` call next time.
+    Failure only costs a `tresors` call next time. `young` (the daemon
+    started moments ago): a list that lacks cached tresors or tresors with a
+    remembered folder may still be loading and never replaces the cache, as
+    in `status` (snapshot.py), so the next snapshot still sees it's short.
     """
     if not rows:
         return  # an empty list (daemon still loading) never replaces the cache
@@ -205,6 +229,14 @@ def _write_cache(account: str, rows: Sequence[TresorRow], command: str, labels: 
     unknown = [label for label in labels if label not in known][:MISSES_MAX]
     try:
         with state.StateStore() as store:
+            if young:
+                cache = store.tresor_cache(account)
+                cached = [str(item.get("id", "")) for item in (cache or {}).get("rows", [])]
+                if daemon_process.list_may_be_partial(
+                    (row.id for row in rows), cached, store.sync_paths(account).keys()
+                ):
+                    _log(command, "tresor list may still be loading; cache kept")
+                    return
             store.set_tresor_cache(account, [
                 {"id": row.id, "name": row.name, "rawName": row.raw_name, "syncPath": row.sync_path}
                 for row in rows
@@ -242,7 +274,8 @@ def _fetch_rows(
         _log(command, f"tresors: skipped {len(warnings)} line(s)")
         if not rows:
             return None, PluginError(CODE_PARSE_FAILED, "tresors: no usable line")
-    _write_cache(account, rows, command, labels)
+    young = daemon_process.is_young(daemon_process.find_daemon(ctx.env))
+    _write_cache(account, rows, command, labels, young=young)
     return rows, None
 
 
@@ -303,10 +336,13 @@ def build_activity(ctx: Context) -> protocol.Envelope:
     )
     account = _signed_in_account(status_result, payload, "activity")
     if account is None:
+        if payload["ok"]:
+            _stop_watching("activity")  # stopped, unreachable or signed out
         return _finish(payload)
 
     for result, what in ((transfers_result, "transfers"), (files_result, "transfers --files")):
         if _quiet_failure(result):
+            _stop_watching("activity")
             return _finish(payload)
         if not result.ok:
             _fail(payload, _cli_failure(result, what))
@@ -322,7 +358,8 @@ def build_activity(ctx: Context) -> protocol.Envelope:
         _log("activity", f"transfers: skipped or repaired {len(warnings)} line(s)")
 
     labels = list(dict.fromkeys([*transfers, *(item.tresor_name for item in files)]))
-    cache = _read_cache(account, "activity")
+    read = _read_state(account, "activity")
+    cache = read.cache
     rows = cache.rows if cache is not None else None
     unknown = set(labels) - _known_labels(rows) if rows is not None else set(labels)
     stale = cache is None or (
@@ -359,7 +396,67 @@ def build_activity(ctx: Context) -> protocol.Envelope:
         seen.add(identity)
         active.append(_file_row(item, owner))
     payload["activeFiles"] = active
+    if read.ok:
+        _watch(account, rows, owners, transfers, files, read.watched)
     return _finish(payload)
+
+
+def _stop_watching(command: str) -> None:
+    """Forget every watched file (T58): with the daemon stopped, unreachable
+    or nobody signed in, a transfer that leaves the list may have been cut
+    off, so it must never be recorded as synced later. Writes only when
+    something is watched."""
+    try:
+        with state.StateStore(shared=True) as store:
+            if not store.any_watched():
+                return
+        with state.StateStore() as store:
+            store.clear_watched()
+            store.save()
+    except (state.StateUnavailable, ValueError, OSError) as error:
+        _log(command, f"watched files not cleared: {error}")
+
+
+def _watch(
+    account: str,
+    rows: Sequence[TresorRow],
+    owners: Mapping[str, TresorRow],
+    transfers: Mapping[str, TransferInfo],
+    files: Sequence[FileTransfer],
+    previous: dict[str, Any] | None,
+) -> None:
+    """Remember the files transferring now; record the ones that finished (T58).
+
+    Needs the tresor list: without it nothing tells which files are whose.
+    Failure only costs this poll's history.
+    """
+    if not rows:
+        return
+    tresors: dict[str, synced.TresorState] = {}
+    for row in rows:
+        if row.synced and os.path.isabs(row.sync_path):
+            tresors[row.id] = synced.TresorState(row.sync_path)
+    for label, info in transfers.items():
+        owner = owners.get(label)
+        if owner is not None and owner.id in tresors:
+            tresors[owner.id] = synced.TresorState(owner.sync_path, info.status, info.errors)
+    current = [
+        synced.Transfer(owners[item.tresor_name].id, item.file_name, item.status)
+        for item in files
+        if item.tresor_name in owners
+    ]
+    observation = synced.observe(previous, current, tresors, int(_wall()))
+    if not observation.changed:
+        return
+    try:
+        with state.StateStore() as store:
+            store.keep_recent_only_for(account)
+            store.set_watched_files(account, observation.watched)
+            if observation.recorded:
+                store.add_synced_files(account, observation.recorded)
+            store.save()
+    except (state.StateUnavailable, ValueError, OSError) as error:
+        _log("activity", f"sync history not saved: {error}")
 
 
 # --- recent ------------------------------------------------------------------------
@@ -382,6 +479,8 @@ def build_recent(ctx: Context, limit: int) -> protocol.Envelope:
     status_result = cli.run(ctx.cli_path, ["status"], mutating=False, env=ctx.env)
     account = _signed_in_account(status_result, payload, "recent")
     if account is None:
+        if payload["ok"]:
+            _stop_watching("recent")  # stopped, unreachable or signed out
         return _finish(payload)
 
     cache = _read_cache(account, "recent")
@@ -399,10 +498,54 @@ def build_recent(ctx: Context, limit: int) -> protocol.Envelope:
         for row in rows
         if row.synced and os.path.isabs(row.sync_path)
     ]
-    scan = recent.scan_recent(folders, clamp_recent_limit(limit))
-    payload["recentFiles"] = scan.files
+    limit = clamp_recent_limit(limit)
+    first, active = _synced_first(account, folders, limit)
+    # A file still in SYNCING NOW (the last activity poll's, if recent) is
+    # never in RECENT too. Extra rows make up for the ones left out; the
+    # scan's mass-change guard still uses the plain limit.
+    first = [row for row in first if row["key"] not in active]
+    scan = recent.scan_recent(folders, limit, extra=len(first) + len(active))
+    keys = {row["key"] for row in first} | active
+    files = list(first)
+    for row in scan.files:
+        if len(files) >= limit:
+            break
+        if row["key"] not in keys:
+            keys.add(row["key"])
+            files.append(row)
+    payload["recentFiles"] = files
     payload["truncated"] = scan.truncated
     return _finish(payload)
+
+
+def _synced_first(
+    account: str, folders: Sequence[tuple[str, str, str]], limit: int
+) -> tuple[list[dict[str, Any]], set[str]]:
+    """Rows for the files seen finishing a transfer, newest first (T58), and
+    the keys of the files the last `activity` poll saw transferring, if it
+    was at most `synced.FRESH_S` ago (else an empty set).
+
+    Entries whose file is gone, or whose tresor is no longer synced (in the
+    tresor list just read), are pruned from the state file.
+    """
+    tresors = {tresor_id: (name, root) for tresor_id, name, root in folders}
+    try:
+        with state.StateStore() as store:
+            watched = store.watched_files(account)
+            entries = store.synced_files(account)
+            rows: list[dict[str, Any]] = []
+            if entries:
+                rows, kept = synced.synced_rows(entries, tresors)
+                if kept != entries:
+                    store.set_synced_files(account, kept)
+                    store.save()
+    except (state.StateUnavailable, ValueError, OSError) as error:
+        _log("recent", f"sync history unavailable: {error}")
+        return [], set()
+    active: set[str] = set()
+    if watched is not None and 0 <= int(_wall()) - watched["seenTs"] <= synced.FRESH_S:
+        active = {recent.file_key(f["tresorId"], f["fileName"]) for f in watched["files"]}
+    return rows[: limit + len(active)], active
 
 
 # --- commands ----------------------------------------------------------------------
@@ -444,7 +587,7 @@ def _register() -> None:
     )
     register(
         "recent", _configure_recent, _recent,
-        requires_cli=False, help="recently modified files in synced folders (contracts §5)",
+        requires_cli=False, help="recently synced and changed files in synced folders (contracts §5)",
     )
 
 

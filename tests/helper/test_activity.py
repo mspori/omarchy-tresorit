@@ -71,7 +71,7 @@ class Case(unittest.TestCase):
         self.assertEqual(set(payload), RECENT_TOP)
         self.assertEqual(payload["schema"], 3)
         for row in payload["recentFiles"]:
-            self.assertEqual(set(row), RECENT_ROW)
+            self.assertEqual(set(row) - {"syncedTs", "direction"}, RECENT_ROW)  # T58 extras
         self.assertEqual(code, 0 if payload["ok"] else 1, stderr)
         return payload
 
@@ -418,6 +418,9 @@ class ActivityStates(Case):
 
 class Recent(Case):
     def make_files(self) -> None:
+        # All 30 get a ctime of "now", far past their mtime: more than any
+        # limit used here, so the mass-change guard (recent.py) ranks them by
+        # mtime, which is what these tests check.
         docs = Path(self.folders["Documents"])
         photos = Path(self.folders["Photos"])
         (docs / "Reports" / "2026").mkdir(parents=True)

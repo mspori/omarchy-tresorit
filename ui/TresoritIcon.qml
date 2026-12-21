@@ -1,6 +1,7 @@
 import QtQuick
 import qs.Commons
 import qs.Commons as Commons
+import "Pixel.js" as Pixel
 import "icons.js" as Icons
 
 // The pixel Tresorit logo with a small overlay for the sync status, in the
@@ -11,8 +12,10 @@ import "icons.js" as Icons
 //     statusLabel: strings.t(…)  // the caller's translated text, for screen readers
 //   }
 //
-// size "small" (the default, 11 x 12 art for the bar) or "large" (23 x 24, for
-// the hero) picks the bitmaps. An unknown status shows as idle (no overlay).
+// size "small" (the default, for the bar) or "large" (for the hero) picks the
+// family of bitmaps; the height within it follows iconSize and the ratio, so
+// the logo fills its box with whole device pixels whatever the shell's font
+// size (see LOGOS in icons.js). An unknown status shows as idle (no overlay).
 // Colour: foreground for idle and syncing; Qt.darker(foreground, 1.55) for
 // paused, signedOut and missing; urgent for attention. Logo and overlay share
 // it. The overlay clears the logo under it with a gap, so they never touch.
@@ -44,7 +47,7 @@ PixelIcon {
   property int frame: 0
   readonly property bool animating: frameTimer.running
 
-  bitmap: Icons.logo(size)
+  bitmap: Icons.logoFor(size, Pixel.deviceHeight(iconSize, devicePixelRatio))
   overlay: Icons.overlayFor(shownStatus, size, frame)
   color: colourRole === "urgent" ? urgent : (colourRole === "dim" ? dim : foreground)
 

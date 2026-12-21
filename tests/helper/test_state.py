@@ -193,6 +193,24 @@ class WriteTests(StateTestCase):
         self.assertEqual(os.stat(self.file).st_mtime_ns, stamp)
         self.assertEqual(os.stat(self.file).st_ino, inode)
 
+    def test_unsyncable_key_of_an_older_build_is_ignored_and_dropped(self) -> None:
+        # A v2 preview build remembered refused tresors under this key.
+        self.dir.mkdir(parents=True)
+        data = {"version": 3, "accounts": {
+            account_key(ACCOUNT): {"syncPaths": {"t1": "/home/u/a"}, "unsyncable": {"t2": 1766150000}},
+            account_key(OTHER): {"unsyncable": {"t3": 1766150000}},
+        }}
+        self.file.write_text(json.dumps(data), encoding="utf-8")
+        with StateStore() as store:
+            self.assertEqual(store.sync_paths(ACCOUNT), {"t1": "/home/u/a"})
+            store.set_sync_path(ACCOUNT, "t2", "/home/u/b")
+            self.assertTrue(store.save())
+        self.assertEqual(
+            self.read()["accounts"],
+            {account_key(ACCOUNT): {"syncPaths": {"t1": "/home/u/a", "t2": "/home/u/b"}}},
+        )
+        self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ["state.json", "state.lock"])
+
     def test_save_twice_writes_once(self) -> None:
         with StateStore() as store:
             store.set_sync_path(ACCOUNT, "t1", "/home/u/a")
@@ -373,7 +391,7 @@ class SafetyTests(StateTestCase):
 
 
 class MigrationTests(StateTestCase):
-    # Shapes from v1's tests/test_status.py and status.migrate_state.
+    # Shapes v1.0.0's helper wrote (its migrate_state and tests).
     def v1(self) -> dict:
         return {"version": 1, "accounts": {
             account_key(ACCOUNT): {"folder-id": "/sync", "bad": "relative"},

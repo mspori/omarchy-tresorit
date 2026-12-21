@@ -33,10 +33,12 @@ import "Pixel.js" as Pixel
 // Style.bar.iconSize, and this item's box is exactly that, so the scale is 1
 // and nothing resamples the pixels. The art never leaves that box, so the box
 // is what BarIconContent measures. That only holds for art no taller (or
-// wider) than Style.bar.iconSize device pixels: it is a theme token (12 by
-// default, 11 in some setups), and larger art overflows the box and the bar
-// scales it down, dropping rows. sourceBounds is the art's own rectangle
-// inside the item (BarIconContent works out its own from the item tree).
+// wider) than the device pixels in Style.bar.iconSize, which follows the
+// user's font size (12 by default, 11 at `base-size = 11`): larger art
+// overflows the box and the bar scales it down, dropping rows. So bar art
+// needs a bitmap for every such size; see LOGOS in icons.js. sourceBounds is
+// the art's own rectangle inside the item (BarIconContent works out its own
+// from the item tree).
 //
 // Drawn with Rectangles, one per horizontal run of one colour, from a pool
 // that only grows: a colour change only updates colours, and switching

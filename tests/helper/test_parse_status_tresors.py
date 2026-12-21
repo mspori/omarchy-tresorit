@@ -57,7 +57,9 @@ class StatusFixtureTests(unittest.TestCase):
     def test_stopped(self) -> None:
         info = parse_status(fixture("stopped", "status")[0])
         self.assertFalse(info.running)
-        self.assertEqual(info.daemon_state, "not running")
+        # The real CLI's word while paused (T50); the snapshot tells paused
+        # from hung by the process list (daemon_process.refine_status).
+        self.assertEqual(info.daemon_state, "unreachable")
         self.assertFalse(info.authenticated)
         self.assertEqual((info.account, info.restriction, info.drive_mount_path), ("", "", ""))
 
@@ -72,10 +74,6 @@ class StatusFixtureTests(unittest.TestCase):
         info = parse_status(fixture("restricted", "status")[0])
         self.assertTrue(info.authenticated)
         self.assertEqual(info.restriction, "Restricted")
-
-    def test_drive_mounted(self) -> None:
-        info = parse_status(fixture("drive-mounted", "status")[0])
-        self.assertEqual(info.drive_mount_path, "/home/u/TresoritDrive")
 
 
 class StatusTextTests(unittest.TestCase):
@@ -165,8 +163,8 @@ class TresorsFixtureTests(unittest.TestCase):
                 self.assertEqual(parse_tresors(text, warnings), [])
                 self.assertEqual(len(warnings), 3)
 
-    def test_drive_mounted_rows(self) -> None:
-        rows = parse_tresors(fixture("drive-mounted", "tresors")[0])
+    def test_synced_rows(self) -> None:
+        rows = parse_tresors(fixture("syncing", "tresors")[0])
         self.assertEqual(
             rows[0],
             TresorRow(

@@ -54,9 +54,10 @@ tresorit_helper/          Python package, stdlib only
   paths.py                sync-path safety policy
   locations.py            default sync location resolver
   recent.py               recent-files scanner
+  synced.py               sync history: files seen finishing a transfer (RECENT's top)
   snapshot.py             status + activity snapshots
   actions_sync.py         enable/disable/move/forget
-  actions_daemon.py       start/stop, drive mount/unmount
+  actions_daemon.py       start/stop
   actions_account.py      logout, unlink, interactive login
 ui/
   PlainText.qml           Text with textFormat: Text.PlainText
@@ -68,10 +69,10 @@ ui/
   StatusHero.qml, SyncProgress.qml
   SetupCard.qml
   TresorList.qml, TresorRow.qml
-  TresorActions.qml
+  SyncChoiceDialog.qml    "Where should <name> sync?" (three choices)
   FolderPicker.qml        Zenity folder chooser; the only UI file that runs a process
   ActivityList.qml, ActivityRow.qml
-  AccountSection.qml, DriveRow.qml
+  AccountSection.qml
   BarButton.qml
 i18n/en.json              English catalog, the only shipped language
 docs/architecture.md      this document
@@ -93,24 +94,23 @@ tools/
 
 The module → file map above is the one the rebuild tasks were split along.
 
-**Legacy v1 files during the rebuild.** `status.py`, `tests/test_status.py`,
-`tests/test_model.js`, the root `TresoritIcon.qml` and the old `Panel.qml` stay
-untouched until the new `Panel.qml` replaces them or they are deleted. `Service.qml` and
-`Model.js` are rewritten in place; `tests/test_model.js` is deleted together
-with the `Model.js` rewrite. The old `Panel.qml` does not work against the new
-`Model.js`/`Service.qml` until the new `Panel.qml` lands; that is expected on
-the integration branch. `tools/check.sh` lints `ui/`, `Service.qml` and
-`Model.js`, and `Panel.qml` only once the new one has landed. It runs the
-legacy `tests/test_status.py` until that file is deleted.
+**v1 code is gone.** v1's single-file Python helper and its tests, its
+root-level icon component and its panel were replaced by `helper.py` +
+`tresorit_helper/`, the `ui/` icon and the new `Panel.qml`. The v1
+safety behaviours they tested live on in `tests/helper/` (ports are marked
+"Ported from v1"). `tools/check.sh` lints `ui/`, `Service.qml`, `Model.js` and
+`Panel.qml`.
 
 ## 2. Helper invocation
 
 ```
-python3 -I <plugin>/helper.py [--sync-root PATH] [--recent-limit N] <command> [args]
+python3 -I -B <plugin>/helper.py [--sync-root PATH] [--recent-limit N] <command> [args]
 ```
 
 `-I` keeps the script's directory off `sys.path`, so `helper.py` inserts its own
-directory before importing `tresorit_helper`. stdout is always exactly one JSON
+directory before importing `tresorit_helper`. `-B` just keeps the plugin folder
+clean: no `__pycache__` is written next to the code. (The shell already ignores
+`__pycache__` and hidden entries when it watches plugin folders.) stdout is always exactly one JSON
 object (except `login`, which is interactive). Diagnostics go to stderr.
 
 *Why `-I`:* isolated mode ignores `PYTHON*` environment variables and the
@@ -121,14 +121,12 @@ modules.
 |---|---|---|
 | `status` | | Full snapshot (§4) |
 | `activity` | | Fast: active files + totals, target ≤ 500 ms (§5) |
-| `recent` | `[--limit N]` | Recently modified files in synced folders (§5) |
+| `recent` | `[--limit N]` | Recently synced, then recently changed files (mtime or ctime) in synced folders (§5) |
 | `start` / `stop` | | Start / stop the daemon |
 | `sync-enable` | `<id> --account-key K [--path P] [--confirmed]` | Start syncing. Without `--path`: remembered usable folder, else default location |
 | `sync-disable` | `<id>` | Stop syncing; local files stay |
 | `sync-move` | `<id> --account-key K (--path P \| --default) [--confirmed]` | Move sync to another folder (stop, then start; rollback on failure) |
 | `forget` | `<id> --account-key K [--confirmed]` | Forget remembered folder of a stopped tresor |
-| `drive-mount` | `[--path P]` | Mount Tresorit Drive (default `~/TresoritDrive`) |
-| `drive-unmount` | | |
 | `logout` | `[--confirmed]` | Sign out (`tresorit-cli logout`) |
 | `unlink` | `--account-key K [--confirmed]` | `tresorit-cli logout --unlink`; synced files stay |
 | `login` | `[--method email\|sso]` | Interactive, run inside a terminal |
@@ -178,15 +176,15 @@ Every command except `status`, `activity`, `recent` and `login` prints:
   are for logs and tests.
 - Which actions need confirmation: `sync-enable` only when the target folder is
   non-empty and isn't already this tresor's remembered folder; `sync-move`
-  always; `forget`, `logout`, `unlink` always. `sync-disable`, `start`, `stop`,
-  drive commands never.
+  always; `forget`, `logout`, `unlink` always. `sync-disable`, `start`, `stop`
+  never.
 
 *Why confirmations live in the helper:* the helper is the layer that can see
 the folder contents and the remembered paths, so it decides when an action is
 risky (merging into a non-empty folder, moving data, signing out, unlinking the
 device). The UI can't skip the check by accident: without `--confirmed` the
 helper stops and returns `needs-confirmation`. Actions that are easy to undo
-and lose nothing (pausing, stopping a sync, drive) never ask, to keep the
+and lose nothing (pausing, stopping a sync) never ask, to keep the
 common path to one click.
 
 ## 4. Status snapshot (schema 3)
@@ -205,7 +203,6 @@ common path to one click.
   "restrictionState": "",
   "appPath": "/home/u/.local/share/tresorit/tresorit",
   "syncRoot": "/home/u/Tresorit",
-  "drive": {"mounted": false, "path": ""},
   "tresors": [
     {
       "id": "Documents",
@@ -227,10 +224,17 @@ common path to one click.
   ],
   "totals": {"filesLeft": 0, "errors": 0, "syncedCount": 1, "tresorCount": 1},
   "activeFiles": [],
+  "hiddenCount": 0,
   "error": null
 }
 ```
 
+- An unsynced tresor named exactly `Root Tresor` is left out of `tresors` and
+  `totals`, so the panel, `statusJson` and IPC never offer it; a synced one is
+  always shown. The rule goes by name (Tresorit's own default name) because
+  Tresorit refuses to sync that tresor on this device and the CLI's `tresors`
+  list gives no other sign of it (tested live). A failed sync never hides a
+  tresor. `hiddenCount` is for debugging and never shown.
 - `phase` precedence (first match wins): `notInstalled` → `unavailable` (CLI
   failed or output unparseable) → `stopped` → `signedOut` → `restricted`
   (restriction state not empty/Normal) → `error` (totals.errors > 0) →
@@ -257,11 +261,69 @@ common path to one click.
 ```json
 {"schema": 3, "ok": true,
  "recentFiles": [{"key": "", "tresorId": "", "tresorName": "", "name": "report.pdf",
-   "folder": "Reports/2026", "path": "/abs/path/report.pdf", "modifiedTs": 1766150000, "sizeBytes": 1234}],
+   "folder": "Reports/2026", "path": "/abs/path/report.pdf", "modifiedTs": 1766150000, "sizeBytes": 1234,
+   "syncedTs": 1766150100, "direction": "download"}],
+ "truncated": false,
  "error": null}
 ```
-"Recent" is based on file modification time inside synced tresor folders,
-replacing v1's guessed history. Nothing about it is persisted.
+"Recent" shows what synced most recently, like Dropbox: first the files the
+plugin saw finishing a transfer (rows with `syncedTs`, and `direction`
+`upload`/`download` when known), newest sync first; then, up to the limit,
+the newest modified files in the synced tresor folders, without repeating a
+file (same `key`). A download keeps the remote file's date, so modification
+time alone would never move it from SYNCING NOW to RECENT.
+
+The fill-up scan ranks each file by the later of its mtime and ctime, and
+`modifiedTs` is that time: a download's ctime is when it landed on disk, so
+it reaches RECENT even when nobody had the Activity tab open. A ctime more
+than a day in the future is ignored. A mass ctime change (`chmod -R`,
+copying a whole folder) would otherwise flood the list: when more files than
+the limit have a ctime within about 2 minutes of each other (120 s buckets
+and their neighbours) that is over an hour newer than their mtime, those
+files rank by mtime. The threshold is the plain limit, also when `recent`
+asks the scan for extra rows to make up for duplicates and active files.
+
+How the sync history is kept (`synced.py`): every `activity` poll stores the
+files it saw transferring (`watchedFiles`, §8). A local file proves little
+by itself (an upload's file was there all along, and a download may have an
+older copy), so a file a later poll no longer lists is recorded in
+`syncedFiles` only like this, "fresh" meaning it was last seen at most 60 s
+earlier:
+
+- its tresor is still synced, without errors, and the file is a regular
+  file inside the tresor's folder now;
+- a download: at the poll's time when fresh; otherwise only if its ctime
+  (set when it lands) is at or after that last sighting, at its ctime;
+- an upload, or a file whose direction was never seen: only when fresh and
+  its tresor is idle now. An upload that finishes while other files of its
+  tresor still transfer is not recorded (it still reaches RECENT through
+  the ctime ranking, without the "synced" label).
+
+Anything else is dropped, never kept for later. Interrupted transfers are
+never recorded: whenever `activity` or `recent` sees the daemon stopped,
+unreachable or nobody signed in, every watched file is forgotten.
+
+A file is never in SYNCING NOW and RECENT at once: `recent` leaves out the
+files the last `activity` poll saw transferring (if it was at most 60 s
+ago), and the Service filters `recentFiles` against `activeFiles`.
+
+`recent` drops entries whose file is gone, is no longer a regular file
+inside its tresor's folder, or whose tresor is no longer synced, and prunes
+them from the state file.
+
+What it misses: only the Activity tab's poll sees files transferring, so a
+transfer that starts and finishes while the tab is closed is never
+recorded in the history (no "synced" label, no direction). It still shows
+in RECENT through the ctime ranking above, unless it was part of a mass
+change. The status poll notices a tresor that stops syncing, and then makes
+the next opening of the tab fetch `recent` at once (or fetches it soon if
+open).
+
+*Privacy:* the sync history stores file paths in the state file (0600):
+at most 50 synced and 200 watched files, for the signed-in account only.
+Signing out or unlinking through the plugin (`logout`, `unlink`) clears the
+account's history once the action succeeds; another account signing in, or
+a tresor that stops syncing, also removes it.
 
 `activity` is the cheap call the service polls while the Activity tab is
 visible; it avoids the slow `tresors` call by mapping transfers to tresors
@@ -278,7 +340,7 @@ Trace:	-
 Known CLI codes, from the binary: CLIAdminModeNotAllowed, CLIAlreadyLoggedIn,
 CLIAlreadySynced, CLIAmbiguousTresorId, CLIBadPasswordOrEmail,
 CLICantSyncTresor, CLIDaemonNotRunning, CLIFileAlreadyExists,
-CLIForbiddenByPolicy, CLIInvalidDriveMountPath, CLIInvalidSyncPath,
+CLIForbiddenByPolicy, CLIInvalidSyncPath,
 CLIInvalidTresorId, CLIInvalidTwoFactor, CLIModalNotification,
 CLINotInAdminMode, CLINotLoggedIn (confirmed),
 CLIRegistrationRequired, CLISsoEmailChanged, CLISsoUnavailable,
@@ -319,11 +381,25 @@ v1's `fileHistoryLimit` is dropped and ignored if present.
 0700, file 0600, atomic write + `fcntl` lock (`state.lock`).
 
 ```json
-{"version": 3, "accounts": {"<accountKey>": {"syncPaths": {"<tresorId>": "/abs/path"}, "tresorCache": {"rows": [], "savedAt": "…Z"}}}}
+{"version": 3, "accounts": {"<accountKey>": {"syncPaths": {"<tresorId>": "/abs/path"}, "tresorCache": {"rows": [], "savedAt": "…Z"},
+  "syncedFiles": [{"tresorId": "", "path": "/abs/path/file", "direction": "download", "syncedTs": 1766150100}],
+  "watchedFiles": {"seenTs": 1766150000, "files": [{"tresorId": "", "fileName": "a/b.pdf", "direction": "upload"}]}}}}
 ```
+`syncedFiles` (newest first, one per path, at most 50) and `watchedFiles` (at
+most 200; `seenTs` moves at most every 30 s for an unchanged list, so a 2 s
+poll doesn't rewrite the file) are the sync history behind RECENT (§5). Both
+hold file names. `activity` writes them only when they change, and clears
+`watchedFiles` (all accounts) when it sees the daemon stopped, unreachable
+or signed out. The `status` snapshot removes the history of tresors that
+aren't synced, only when it prunes `syncPaths` (a complete, non-empty tresor
+list) and comparing ids the same way (casefolded), and drops every account's
+history but the signed-in one's. A successful `logout` or `unlink` clears
+the account's history. v1's `completedFiles` is not migrated: the history starts
+empty.
 Migration: read v1/v2 `sync-paths.json` (also from the legacy plugin id dir
 `michaelspori.tresorit`), keep `syncPaths`, drop `activeFiles`/`completedFiles`,
-write v3, then delete the old `sync-paths.json` and its `.lock`.
+write v3, then rename the old `sync-paths.json` to
+`sync-paths.json.migrated-<UTC stamp>` (kept as a backup) and delete its `.lock`.
 `tresorCache.rows` items are `{"id", "name", "rawName", "syncPath"}` (a subset of
 the §4 tresor rows). `tresorCache` lets `activity` map transfers to tresors
 without the slow `tresors` call.
@@ -383,11 +459,11 @@ account: string
 restrictionState: string
 syncRoot: string
 tresors: var                // snapshot rows + row.pending: "" | "enabling" | "disabling" | "moving" | "forgetting"
+                            //   + row.pendingPath: target folder while enabling/moving, else ""
 totals: var                 // {filesLeft, errors, syncedCount, tresorCount}
 progress: real              // 0..1 while syncing, -1 unknown
 activeFiles: var
 recentFiles: var
-drive: var                  // {mounted, path, pending: bool}
 busy: bool
 refreshing: bool
 lastError: var              // null | {messageKey, message, detail}
@@ -400,14 +476,11 @@ toggleDaemon(), startDaemon(), stopDaemon()
 enableSync(tresorId, path?)  // path optional: custom folder; omitted = remembered/default
 disableSync(tresorId)
 moveSync(tresorId, path)
-useDefaultLocation(tresorId)
 forgetFolder(tresorId)
 confirmPending(), cancelPending()
-mountDrive(), unmountDrive(), openDrive()
 signIn(method)              // "email" | "sso"; starts the daemon first if needed
 signOut(), unlinkDevice()
 openTresor(tresorId)        // xdg-open the folder
-showTresorInFiles(tresorId) // uwsm-app -- folio <folder>
 openFile(row), showFileInFiles(row)
 openApp()                   // launch Tresorit GUI (snapshot appPath)
 clearError()
@@ -443,19 +516,30 @@ The logo is pixel art in a single theme colour; `idle` has no overlay.
 │ [ Tresors ]  [ Activity ]            │ tabs (only when signed in)
 ├──────────────────────────────────────┤
 │ SYNCED                               │
-│ ▣ Documents                [⋯] (on)  │ meta: "~/Tresorit/Documents · Up to date"
-│   ↳ Open · Show in Files · Change location… · Use default · Forget
+│ ▣ Documents              [✎]  (on)  │ meta: "~/Tresorit/Documents · Up to date"
 │ AVAILABLE                            │
-│ ▢ Archive                       (off)│ meta: "Not on this device"
+│ ▢ Old                    [⊗]  (off) │ meta: "Not syncing · ~/Backups/Old"
+│ ▢ Archive                     (off) │ meta: "Not on this device"
+│ Space sync · Enter open · R refresh  │ key hints (after a key press)
 ├──────────────────────────────────────┤
-│ user@example.com   Drive (off)  Open app  Sign out │
+│ Account: user@example.com            │ footer: account, then three equal
+│ [Open Tresorit] [Sign out] [Unlink…] │ buttons (wrap when narrow)
 └──────────────────────────────────────┘
 ```
 
-- Turning a row switch on = `enableSync` (default location, one click).
-- Row click/Enter: synced or usable linked → open folder; otherwise enable sync.
-- Space: toggle the row switch. `.` or `M`: expand/collapse the row's actions.
-  `R`: refresh. Tab: shell panel switching. Esc: collapse actions, else close.
+- Rows by state (T62): synced → "Change folder" icon (chooser, then the move
+  confirmation); not syncing with a remembered folder → "Forget folder" icon;
+  not on this device → only the switch. A disabled icon's tooltip says why.
+- Switch on: a remembered folder that is still there syncs in one click;
+  otherwise the "Where should <name> sync?" dialog offers "Use default"
+  (selected), "Choose a folder…" and "Cancel", then the usual flow.
+- Row click/Enter on the name: open its folder (synced, or a remembered one
+  that is still there); otherwise nothing.
+- Keys, one per action: Space sync on/off · Enter open / press the focused
+  control · C change folder · F forget folder · R refresh. Arrows (h/j/k/l),
+  Tab, Esc and Delete/x come from the shell's PanelKeyCatcher.
+- Tooltips name their key ("Change folder (C)"); a quiet hint line under the
+  list lists the keys for the focused item once the keyboard is used.
 - Confirmations use `ConfirmDialog` inside the panel (pattern:
   `$OMARCHY_PATH/shell/plugins/agents/Panel.qml` around `deleteConfirm`).
   Zenity is only used to pick a custom folder.
@@ -469,7 +553,7 @@ fails the check when a `Text` doesn't.
 ## 13. i18n keys
 
 Flat keys, namespaces: `phase.*`, `hero.*`, `tabs.*`, `tresor.*`, `activity.*`,
-`setup.*`, `account.*`, `drive.*`, `confirm.*`, `notify.*`, `tooltip.*`,
+`setup.*`, `account.*`, `confirm.*`, `notify.*`, `tooltip.*`,
 `action.*`, `error.cli.*`, `error.plugin.*`, `time.*`. Plurals are objects with
 `one`/`other`. Use `%1` placeholders filled with `.arg()`. Never concatenate
 translated fragments. Numbers go through `Commons.I18n.formatNumber`, dates
@@ -487,7 +571,7 @@ used keys and catalog keys match.
 |---|---|
 | Open folder/file | `uwsm-app -- xdg-open <path>` |
 | Show in file manager | `uwsm-app -- folio <path>` |
-| Terminal login | `uwsm-app -- xdg-terminal-exec --app-id=org.omarchy.terminal "--title=Tresorit Login" --hold -- python3 -I <plugin>/helper.py login --method <m>` |
+| Terminal login | `uwsm-app -- xdg-terminal-exec --app-id=org.omarchy.terminal "--title=Tresorit Login" --hold -- python3 -I -B <plugin>/helper.py login --method <m>` |
 | Custom folder picker | `zenity --file-selection --directory --title=… --filename=<start>/` |
 | Notification | `omarchy-notification-send -g <glyph> [-u critical] <headline> [description] [--exec omarchy-shell mspori.tresorit open]` |
 | Tresorit app | `uwsm-app -- <appPath>` |

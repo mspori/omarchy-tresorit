@@ -1,0 +1,128 @@
+{
+  "phase": "idle",
+  "installed": true,
+  "running": true,
+  "authenticated": true,
+  "account": "a.very.long.email.address.for.testing@subdomain.example.com",
+  "restrictionState": "",
+  "syncRoot": "/home/u/Tresorit",
+  "tresors": [
+    {
+      "id": "Quarterly Financial Statements and Supporting Documentation for the Board of Directors 2026",
+      "name": "Quarterly Financial Statements and Supporting Documentation for the Board of Directors 2026",
+      "rawName": "Quarterly Financial Statements and Supporting Documentation for the Board of Directors 2026",
+      "owner": "user@example.com",
+      "synced": true,
+      "syncPath": "/home/u/Some/Deeply/Nested/Folder/Structure/That/Goes/On/Quarterly Financial Statements and Supporting Documentation for the Board of Directors 2026",
+      "linkedPath": "/home/u/Some/Deeply/Nested/Folder/Structure/That/Goes/On/Quarterly Financial Statements and Supporting Documentation for the Board of Directors 2026",
+      "linkedPathUsable": true,
+      "defaultPath": "/home/u/Tresorit/Quarterly Financial Statements and Supporting Documentation for the Board of Directors 2026",
+      "usesDefaultPath": false,
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      },
+      "canEnable": false,
+      "canDisable": true,
+      "canMove": true,
+      "canForget": false,
+      "pending": ""
+    },
+    {
+      "id": "Ünïcödé Ñame — with a dash and emoji-free accents",
+      "name": "Ünïcödé Ñame — with a dash and emoji-free accents",
+      "rawName": "Ünïcödé Ñame — with a dash and emoji-free accents",
+      "owner": "user@example.com",
+      "synced": true,
+      "syncPath": "/home/u/Tresorit/Ünïcödé Ñame — with a dash and emoji-free accents",
+      "linkedPath": "/home/u/Tresorit/Ünïcödé Ñame — with a dash and emoji-free accents",
+      "linkedPathUsable": true,
+      "defaultPath": "/home/u/Tresorit/Ünïcödé Ñame — with a dash and emoji-free accents",
+      "usesDefaultPath": true,
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      },
+      "canEnable": false,
+      "canDisable": true,
+      "canMove": true,
+      "canForget": false,
+      "pending": ""
+    },
+    {
+      "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "name": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "rawName": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "owner": "user@example.com",
+      "synced": false,
+      "syncPath": "",
+      "linkedPath": "",
+      "linkedPathUsable": false,
+      "defaultPath": "/home/u/Tresorit/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "usesDefaultPath": false,
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      },
+      "canEnable": true,
+      "canDisable": false,
+      "canMove": false,
+      "canForget": false,
+      "pending": ""
+    },
+    {
+      "id": "Short",
+      "name": "Short",
+      "rawName": "Short",
+      "owner": "user@example.com",
+      "synced": false,
+      "syncPath": "",
+      "linkedPath": "",
+      "linkedPathUsable": false,
+      "defaultPath": "/home/u/Tresorit/Short",
+      "usesDefaultPath": false,
+      "transfer": {
+        "status": "idle",
+        "filesLeft": 0,
+        "errors": 0
+      },
+      "canEnable": true,
+      "canDisable": false,
+      "canMove": false,
+      "canForget": false,
+      "pending": ""
+    }
+  ],
+  "totals": {
+    "filesLeft": 0,
+    "errors": 0,
+    "syncedCount": 2,
+    "tresorCount": 4
+  },
+  "progress": -1,
+  "activeFiles": [],
+  "recentFiles": [
+    {
+      "key": "16e5a06f28d6cd3cafcc77b0cf6a2d043ef0ea65813de68e3a90b27e3a95e811",
+      "tresorId": "Quarterly Financial Statements and Supporting Documentation for the Board of Directors 2026",
+      "tresorName": "Quarterly Financial Statements and Supporting Documentation for the Board of Directors 2026",
+      "name": "a-file-name-that-is-much-longer-than-the-panel-is-wide-and-keeps-going.pdf",
+      "folder": "Folder/Sub/Sub/Sub",
+      "path": "/home/u/Tresorit/Quarterly Financial Statements and Supporting Documentation for the Board of Directors 2026/Folder/Sub/Sub/Sub/a-file-name-that-is-much-longer-than-the-panel-is-wide-and-keeps-going.pdf",
+      "modifiedTs": 1766149700,
+      "sizeBytes": 1000
+    }
+  ],
+  "busy": false,
+  "refreshing": false,
+  "lastError": null,
+  "notice": null,
+  "pendingConfirmation": null,
+  "_comment": "\"Where should it sync?\" for a tresor with a very long name: title and path wrap inside the card",
+  "ui": {
+    "askWhere": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+  }
+}

@@ -14,7 +14,16 @@ CLI errors arrive as a block on stdout (stderr is checked too):
     Trace:<TAB>-
 
 and are parsed into `CliResult.error`. Mapping codes to messages is
-`errors.py`'s job.
+`errors.py`'s job. An unexpected failure carries a JSON-like trace instead of
+`-` (a missing library, seen live in T50, exit 2; recorded in
+`tests/fixtures/cli/unexpected-error/`):
+
+    Error code:<TAB>UnexpectedError
+    Description:<TAB>unexpected error
+    Trace:<TAB>["AsyncAPILibraryNotFound","….cpp",60,{},[...],{}]
+
+`CliError.trace` keeps it (continuation lines joined) for `errors.py` to
+pick the first name from; it is never shown as a message.
 
 Interactive `login` is the one exception to "stdin closed, output captured":
 `run_interactive()` lets the person at the terminal answer the CLI's own
@@ -28,6 +37,7 @@ import contextlib
 import errno
 import os
 import pty
+import re
 import selectors
 import shutil
 import signal
@@ -65,6 +75,8 @@ _FORBIDDEN_CHARS = ("\0", "\n", "\r")
 class CliError:
     code: str
     description: str
+    # The raw `Trace:` value ("" for `-` or none), continuation lines joined.
+    trace: str = ""
 
 
 @dataclass(frozen=True)
@@ -158,18 +170,33 @@ def _refuse_wipe(args: Sequence[str]) -> None:
         raise ValueError("refusing to send logout --wipe")
 
 
+# Plain (non-porcelain) output pads the label with spaces instead of a tab.
+_PADDED_ROW = re.compile(r"^([A-Za-z ]+:) {2,}(\S.*)$")
+TRACE_MAX = 4000
+
+
 def _block_cells(line: str) -> list[str] | None:
+    """[label, value] of an error block row: one tab, or (plain output) 2+ spaces."""
     cells = line.split("\t")
-    return cells if len(cells) == 2 else None
+    if len(cells) == 2:
+        return cells
+    if len(cells) == 1:
+        match = _PADDED_ROW.match(line)
+        if match:
+            return [match[1], match[2]]
+    return None
 
 
 def parse_error_block(text: str) -> CliError | None:
-    """The `Error code:` / `Description:` block at the start of `text`, if any.
+    """The `Error code:` / `Description:` / `Trace:` block at the start of `text`, if any.
 
-    Only a block that starts the output counts, and both rows must have
-    exactly two tab-separated cells, so a table row whose first cell happens
-    to read `Error code:` (a tresor name, say) is not mistaken for one.
-    `Description:` is optional (lenient); `Trace:` is ignored.
+    Only a block that starts the output counts, and its rows must have
+    exactly two tab-separated cells (or, as plain output prints them, a
+    label padded with two or more spaces), so a table row whose first cell
+    happens to read `Error code:` (a tresor name, say) is not mistaken for
+    one. `Description:` and `Trace:` are optional (lenient). A trace of `-`
+    is "". A trace that wraps (plain output) continues on every following
+    line; those are stripped and joined, up to TRACE_MAX characters.
     """
     lines = [line.rstrip("\r") for line in text.split("\n")]
     while lines and not lines[0].strip():
@@ -182,12 +209,20 @@ def parse_error_block(text: str) -> CliError | None:
     code = head[1].strip()
     if not code:
         return None
+    rest = lines[1:]
     description = ""
-    if len(lines) > 1:
-        row = _block_cells(lines[1])
+    if rest:
+        row = _block_cells(rest[0])
         if row is not None and row[0].strip() == "Description:":
             description = row[1].strip()
-    return CliError(code, description)
+            rest = rest[1:]
+    trace = ""
+    if rest:
+        row = _block_cells(rest[0])
+        if row is not None and row[0].strip() == "Trace:" and row[1].strip() != "-":
+            parts = [row[1].strip(), *(line.strip() for line in rest[1:])]
+            trace = "".join(parts)[:TRACE_MAX]
+    return CliError(code, description, trace)
 
 
 def _signal_group(proc: subprocess.Popen[bytes], sig: int) -> None:

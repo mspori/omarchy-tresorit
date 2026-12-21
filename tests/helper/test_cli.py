@@ -164,6 +164,27 @@ class ParseErrorBlockTest(unittest.TestCase):
             cli.CliError("CLIX", "spaced"),
         )
 
+    def test_trace(self) -> None:
+        recorded = FIXTURES / "unexpected-error"
+        trace = (
+            '["AsyncAPILibraryNotFound","drive_commands.cpp",60,{},'
+            '[["AsyncAPILibraryNotFound","async_tresorit.hpp",251,{},[],{}]],{}]'
+        )
+        expected = cli.CliError("UnexpectedError", "unexpected error", trace)
+        for name in ("library-not-found.stdout", "library-not-found.plain.txt"):
+            with self.subTest(fixture=name):
+                self.assertEqual(cli.parse_error_block((recorded / name).read_text()), expected)
+        self.assertEqual(
+            cli.parse_error_block("Error code:\tCLIX\nDescription:\td\nTrace:\t-\n"),
+            cli.CliError("CLIX", "d", ""),
+        )
+        self.assertEqual(
+            cli.parse_error_block("Error code:\tCLIX\nTrace:\t[\"A\"]\n"), cli.CliError("CLIX", "", '["A"]')
+        )
+        long = cli.parse_error_block("Error code:\tX\nTrace:\t" + "x" * 10000 + "\n")
+        assert long is not None
+        self.assertEqual(len(long.trace), cli.TRACE_MAX)
+
     def test_not_a_block(self) -> None:
         for text in (
             "",

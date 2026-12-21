@@ -4,19 +4,35 @@ At most three CLI calls: `status`, then `tresors` and `transfers` together.
 
     CLI missing                  -> installed:false, phase notInstalled (valid)
     `status` fails / unparseable -> phase unavailable, snapshotValid:false
-    daemon `unreachable`         -> phase unavailable, ok:false (valid; no tresor list)
-    daemon not running           -> phase stopped   (no tresor list)
+    daemon `unreachable`, no
+      tresorit-daemon process    -> phase stopped   (paused; no tresor list)
+    daemon `unreachable`, with
+      a daemon process (or the
+      process list unreadable)   -> phase unavailable, ok:false (valid; no tresor list)
+    daemon stopped/not running   -> phase stopped   (no tresor list)
     running, nobody signed in    -> phase signedOut (no tresor list)
     `tresors` fails              -> phase unavailable, snapshotValid:false
     `transfers` fails            -> valid snapshot, ok:false, transfers unknown
 
 The state file is read and updated under one exclusive `StateStore` lock:
 remembered folders of tresors that no longer exist are dropped, the current
-folder of every synced tresor is remembered (as v1 did), and the tresor cache
-`activity` uses is refreshed. A state failure keeps the snapshot valid but
-sets `ok:false`, and a synced tresor whose folder isn't safely on disk can't
-be stopped or moved: the plugin never stops a sync whose folder it can't
-remember.
+folder of every synced tresor is remembered (as v1 did), the tresor cache
+`activity` uses is refreshed, and the sync history `recent` lists (T58) is
+cut to the synced tresors of the signed-in account. A state failure keeps
+the snapshot valid but sets `ok:false`, and a synced tresor whose folder
+isn't safely on disk can't be stopped or moved: the plugin never stops a
+sync whose folder it can't remember.
+
+Right after the daemon starts it lists its tresors a few at a time (T50:
+6 of 15 at first). While the daemon process is younger than
+`LOADING_SECONDS` and `tresors` lists fewer tresors than the cache holds,
+the snapshot says `tresorsLoading: true`, remembered folders aren't pruned
+and the shorter list doesn't replace the cache; the panel polls again soon.
+`daemonProcess` is whether this user's tresorit-daemon runs (null: unknown).
+
+An unsynced tresor named `ROOT_TRESOR_NAME` is left out of `tresors` and
+`totals`, so no consumer offers it. `hiddenCount` says how many were left out
+(for debugging, never shown).
 
 `activity` and `recent` (T19) live in `activity.py` and reuse `match_transfers`.
 """
@@ -32,7 +48,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from . import cli, locations, protocol, state
+from . import cli, daemon_process, locations, protocol, state
 from .errors import PluginError, from_cli_error
 from .paths import PathPolicyError, validate_sync_folder
 from .parse import ParseError, ParseWarning, StatusInfo, TresorRow, parse_status, parse_tresors
@@ -68,6 +84,13 @@ _NORMAL_RESTRICTIONS = frozenset({"", "normal"})
 CODE_PARSE_FAILED = "plugin.parseFailed"
 CODE_UNREACHABLE = "plugin.daemonUnreachable"
 DAEMON_UNREACHABLE = "unreachable"
+
+LOADING_SECONDS = daemon_process.LOADING_SECONDS
+
+# Tresorit's own default name for the tresor it refuses to sync on this device,
+# whatever the folder (tested live). `tresorit-cli tresors` prints it like any
+# other tresor, so its name is the only sign. A failed sync never hides one.
+ROOT_TRESOR_NAME = "Root Tresor"
 
 
 # --- pure helpers ------------------------------------------------------------
@@ -198,10 +221,12 @@ def _base_snapshot(ctx: Context | None) -> dict[str, Any]:
         "restrictionState": "",
         "appPath": cli.find_app(ctx.cli_path) if ctx is not None else "",
         "syncRoot": sync_root,
-        "drive": {"mounted": False, "path": ""},
         "tresors": [],
         "totals": {"filesLeft": 0, "errors": 0, "syncedCount": 0, "tresorCount": 0},
         "activeFiles": [],
+        "daemonProcess": None,
+        "tresorsLoading": False,
+        "hiddenCount": 0,
         "error": None,
     }
 
@@ -227,6 +252,8 @@ def _fail(snapshot: dict[str, Any], error: PluginError, *, valid: bool) -> None:
 class _StateView:
     """What the snapshot learned from the state file."""
 
+    loading: bool = False
+    """The list is shorter than the cache while the daemon is still loading."""
     remembered: dict[str, str] = field(default_factory=dict)
     """Remembered folders after this run's updates (what `linkedPath` shows)."""
     persisted: dict[str, str] = field(default_factory=dict)
@@ -234,28 +261,46 @@ class _StateView:
     error: PluginError | None = None
 
 
-def _sync_state(account: str, rows: Sequence[TresorRow], ambiguous: set[str], prune: bool) -> _StateView:
+def _sync_state(
+    account: str, rows: Sequence[TresorRow], ambiguous: set[str], prune: bool, young: bool = False
+) -> _StateView:
     """Update remembered folders and the tresor cache; never raises for state trouble.
 
     `ambiguous` ids (shared by several rows, casefolded) are neither
     remembered nor pruned: nothing tells which row a stored entry belongs to.
     An empty list never replaces the tresor cache either, so `activity` keeps
-    its names while the daemon is still loading.
+    its names while the daemon is still loading. `young` (the daemon started
+    moments ago): a list that lacks cached tresors or tresors with a
+    remembered folder may still be loading, so it neither prunes nor
+    replaces the cache, and `loading` is set. The remembered folders count
+    too because `activity` may already have cached a short list.
     """
     view = _StateView()
     try:
         with state.StateStore() as store:
             before = store.sync_paths(account)
             paths = dict(before)
+            if young:
+                cache = store.tresor_cache(account)
+                cached = [str(item.get("id", "")) for item in (cache or {}).get("rows", [])]
+                view.loading = daemon_process.list_may_be_partial(
+                    (row.id for row in rows), cached, before.keys()
+                )
+            if view.loading:
+                prune = False
             if prune:
                 known = {row.id.casefold() for row in rows}
                 paths = {key: value for key, value in paths.items() if key.casefold() in known}
+                # Sync history (T58): a tresor that isn't synced (or no longer
+                # exists) loses its files. Same guard and id rule as above.
+                synced_ids = {row.id.casefold() for row in rows if row.synced}
+                store.forget_recent_tresors(account, lambda tresor_id: tresor_id.casefold() in synced_ids)
             for row in rows:
                 if row.synced and row.id.casefold() not in ambiguous and os.path.isabs(row.sync_path):
                     paths[row.id] = row.sync_path
             if paths != before:
                 store.replace_sync_paths(account, paths)
-            if rows:
+            if rows and not view.loading:
                 store.set_tresor_cache(
                     account,
                     [
@@ -263,6 +308,8 @@ def _sync_state(account: str, rows: Sequence[TresorRow], ambiguous: set[str], pr
                         for row in rows
                     ],
                 )
+            # Only the signed-in account keeps its sync history.
+            store.keep_recent_only_for(account)
             view.remembered = store.sync_paths(account)
             view.persisted = dict(view.remembered)
             try:
@@ -278,6 +325,15 @@ def _sync_state(account: str, rows: Sequence[TresorRow], ambiguous: set[str], pr
 
 
 # --- assembling ------------------------------------------------------------------
+
+
+def _hidden(row: TresorRow) -> bool:
+    """An unsynced Root Tresor. A synced tresor is always shown.
+
+    `name`, not `raw_name`: of two tresors with that name the CLI prints
+    `Root Tresor (<id>)`, and `name` is without the suffix.
+    """
+    return not row.synced and row.name.strip() == ROOT_TRESOR_NAME
 
 
 def _defaults(rows: Sequence[TresorRow], sync_root: Path, remembered: Mapping[str, str]) -> dict[str, str]:
@@ -345,11 +401,15 @@ def build_status(ctx: Context) -> protocol.Envelope:
         return _finish(snapshot)
 
     result = cli.run(ctx.cli_path, ["status"], mutating=False, env=ctx.env)
+    # Read after `status`, so it describes the same moment. Also sent with an
+    # invalid snapshot: the panel offers "Start Tresorit" when there's none.
+    process = daemon_process.find_daemon(ctx.env)
+    snapshot["daemonProcess"] = process.found
     if not result.ok:
         _fail(snapshot, _cli_failure(result, "status"), valid=False)
         return _finish(snapshot)
     try:
-        info: StatusInfo = parse_status(result.stdout)
+        info: StatusInfo = daemon_process.refine_status(parse_status(result.stdout), process)
     except ParseError as error:
         _fail(snapshot, PluginError(CODE_PARSE_FAILED, f"status: {error.code}"), valid=False)
         return _finish(snapshot)
@@ -360,11 +420,11 @@ def build_status(ctx: Context) -> protocol.Envelope:
         account=info.account if info.running else "",
         accountKey=state.account_key(info.account) if info.running and info.account else "",
         restrictionState=info.restriction,
-        drive={"mounted": bool(info.drive_mount_path), "path": info.drive_mount_path},
     )
     if info.daemon_state == DAEMON_UNREACHABLE:
         # A real answer, not a failed read: the snapshot stays valid so the
         # panel shows "Can't reach Tresorit" instead of keeping an old phase.
+        # (With no daemon process refine_status already made this `stopped`.)
         _fail(snapshot, PluginError(CODE_UNREACHABLE, "daemon state: unreachable"), valid=True)
         return _finish(snapshot, reachable=False)
     if not snapshot["running"] or not snapshot["authenticated"]:
@@ -404,7 +464,9 @@ def build_status(ctx: Context) -> protocol.Envelope:
     # Pruning needs a complete, non-empty list. A partly unreadable list may
     # miss tresors that still exist, and an empty one is what a daemon prints
     # before it has loaded its tresors (just after start or sign-in).
-    view = _sync_state(info.account, rows, ambiguous, prune=bool(rows) and not warnings)
+    young = daemon_process.is_young(process)
+    view = _sync_state(info.account, rows, ambiguous, prune=bool(rows) and not warnings, young=young)
+    snapshot["tresorsLoading"] = view.loading
     if view.error is not None:
         _fail(snapshot, view.error, valid=True)
 
@@ -427,7 +489,9 @@ def build_status(ctx: Context) -> protocol.Envelope:
             folders=folders,
         )
         for row, transfer in zip(rows, matched)
+        if not _hidden(row)
     ]
+    snapshot["hiddenCount"] = len(rows) - len(tresors)
     synced = [row for row in tresors if row["synced"]]
     snapshot["tresors"] = tresors
     snapshot["totals"] = {

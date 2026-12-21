@@ -12,6 +12,10 @@ Environment:
   FAKE_TRESORIT_STATE  path of the scenario state file (required)
   FAKE_TRESORIT_LOG    if set, one JSON line per invocation is appended:
                        {"argv": [...], "ts": <unix time>, "pid": <pid>}
+
+After every call the fake lays out FAKE_TRESORIT_ROOT/proc like /proc: a
+`tresorit-daemon` process while `running` is true, none otherwise (see
+`write_proc`). The helper reads it through TRESORIT_PROC_ROOT.
 """
 
 from __future__ import annotations
@@ -23,6 +27,7 @@ import json
 import os
 import pwd
 import shlex
+import shutil
 import signal
 import sys
 import tempfile
@@ -46,7 +51,6 @@ DESCRIPTIONS: dict[str, str] = {
     "CLIDaemonNotRunning": "The Tresorit daemon is not running",
     "CLIFileAlreadyExists": "A file or directory with this name already exists",
     "CLIForbiddenByPolicy": "This action is forbidden by your company's policy",
-    "CLIInvalidDriveMountPath": "The specified Drive mount path is invalid",
     "CLIInvalidSyncPath": "The specified sync path is invalid",
     "CLIInvalidTresorId": "The specified Tresor doesn't exist",
     "CLIInvalidTwoFactor": "Invalid two factor authentication code",
@@ -68,25 +72,25 @@ DESCRIPTIONS: dict[str, str] = {
 
 GLOBAL_FLAGS = {"-p", "--porcelain"}
 VALUE_OPTIONS = {
-    "--start", "--stop", "--path", "--tresor", "--mount", "--email",
+    "--start", "--stop", "--path", "--tresor", "--email",
     "--password", "--totp", "--order-by",
 }
 FLAG_OPTIONS = {
-    "--files", "--unmount", "--unlink", "--wipe", "--sso", "--sso-force",
+    "--files", "--unlink", "--wipe", "--sso", "--sso-force",
     "--password-on-stdin", "--status", "--dont-remember-me", "--list",
 }
 COMMANDS = {
-    "status", "tresors", "transfers", "start", "stop", "sync", "drive",
+    "status", "tresors", "transfers", "start", "stop", "sync",
     "logout", "login", "logging", "proxy",
 }
 
 
 class CliError(Exception):
-    def __init__(self, code: str, description: str | None = None, exit_code: int = 1):
+    def __init__(self, code: str, description: str | None = None):
         super().__init__(code)
         self.code = code
         self.description = description if description is not None else DESCRIPTIONS.get(code, code)
-        self.exit_code = exit_code
+        self.exit_code = 1
 
 
 class UsageError(Exception):
@@ -311,9 +315,14 @@ def resolve(state: dict[str, Any], query: str) -> int:
     raise CliError("CLIInvalidTresorId")
 
 
+def reachable(state: dict[str, Any]) -> bool:
+    """The daemon runs and answers (`"reachable": false` = starting or hung)."""
+    return bool(state.get("running")) and state.get("reachable", True) is not False
+
+
 def require_daemon(state: dict[str, Any]) -> None:
-    if not state.get("running"):
-        raise CliError("CLIDaemonNotRunning")
+    if not reachable(state):
+        raise CliError("CLIDaemonNotRunning")  # assumed; never captured while paused
 
 
 def require_login(state: dict[str, Any]) -> None:
@@ -342,10 +351,12 @@ def inside(path: str, root: str) -> bool:
 # ---------------------------------------------------------------- commands
 
 def cmd_status(state: dict[str, Any], options: dict[str, Any]) -> str:
-    running = bool(state.get("running"))
+    # The real CLI (T50 live run) prints `unreachable` while paused, when no
+    # daemon process exists, and the other values as `-`.
+    running = reachable(state)
     account = state.get("account") if running else None
     lines = [
-        ("Tresorit daemon", "running" if running else "not running"),
+        ("Tresorit daemon", "running" if running else "unreachable"),
         ("Drive mount path", state.get("drive") if running and account else None),
         ("Logged in as", account),
         ("Restriction state", state.get("restriction") if account else None),
@@ -356,9 +367,12 @@ def cmd_status(state: dict[str, Any], options: dict[str, Any]) -> str:
 def cmd_tresors(state: dict[str, Any], options: dict[str, Any]) -> str:
     require_login(state)
     names = labels(state)
+    # `tresorsLoaded: N`: a daemon that has loaded only its first N tresors.
+    loaded = state.get("tresorsLoaded")
+    count = len(tresors(state)) if not isinstance(loaded, int) else max(0, loaded)
     return "".join(
         f"{names[index]}\t{dash(tresor.get('syncPath'))}\t{dash(tresor.get('owner'))}\n"
-        for index, tresor in enumerate(tresors(state))
+        for index, tresor in enumerate(tresors(state)[:count])
     )
 
 
@@ -395,13 +409,65 @@ def cmd_transfers(state: dict[str, Any], options: dict[str, Any]) -> str:
 
 
 def cmd_start(state: dict[str, Any], options: dict[str, Any]) -> str:
+    if not state.get("running"):
+        state["daemonStartedAt"] = time.time()
     state["running"] = True
+    state.pop("reachable", None)
     return ""
 
 
 def cmd_stop(state: dict[str, Any], options: dict[str, Any]) -> str:
     state["running"] = False
+    state.pop("reachable", None)
     return ""
+
+
+# ------------------------------------------------------------------ /proc
+
+PROC_DAEMON_PID = "4242"
+PROC_APP_PID = "4241"
+PROC_UPTIME = 100000.0
+
+
+def write_proc(root: str, state: dict[str, Any]) -> None:
+    """Lay out `root/proc` like /proc for the helper's daemon check.
+
+    A `tresorit` app process (which must not count) is always there. A
+    `tresorit-daemon` process exists while `running` is true, `reachable`
+    or not; it started `daemonStartedAt` (unix time; default an hour ago).
+    """
+    proc = os.path.join(root, "proc")
+    for path in (proc, os.path.join(proc, PROC_DAEMON_PID), os.path.join(proc, PROC_APP_PID)):
+        if os.path.islink(path):
+            raise SandboxError(f"refusing a proc folder that is a symlink: {path}")
+    os.makedirs(proc, exist_ok=True)
+    hertz = os.sysconf("SC_CLK_TCK")
+    uid = os.getuid()
+    with open(os.path.join(proc, "uptime"), "w", encoding="ascii") as handle:
+        handle.write(f"{PROC_UPTIME:.2f} {PROC_UPTIME:.2f}\n")
+
+    def process(pid: str, name: str, age: float) -> None:
+        folder = os.path.join(proc, pid)
+        os.makedirs(folder, exist_ok=True)
+        start = int(max(0.0, PROC_UPTIME - age) * hertz)
+        files = {
+            "comm": f"{name}\n",
+            "cmdline": f"/home/u/.local/share/tresorit/{name}\0",
+            "stat": f"{pid} ({name}) S 1 {pid} {pid} 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 {start} 0 0\n",
+            "status": f"Name:\t{name}\nUid:\t{uid}\t{uid}\t{uid}\t{uid}\n",
+        }
+        for file_name, text in files.items():
+            with open(os.path.join(folder, file_name), "w", encoding="utf-8") as handle:
+                handle.write(text)
+
+    process(PROC_APP_PID, "tresorit", 7200.0)
+    daemon = os.path.join(proc, PROC_DAEMON_PID)
+    if state.get("running"):
+        started = state.get("daemonStartedAt")
+        age = time.time() - float(started) if isinstance(started, (int, float)) else 3600.0
+        process(PROC_DAEMON_PID, "tresorit-daemon", age)
+    elif os.path.isdir(daemon) and not os.path.islink(daemon):
+        shutil.rmtree(daemon)
 
 
 def cmd_sync(state: dict[str, Any], options: dict[str, Any]) -> str:
@@ -439,34 +505,6 @@ def cmd_sync(state: dict[str, Any], options: dict[str, Any]) -> str:
             raise CliError("CLICantSyncTresor")
     tresor["syncPath"] = path
     tresor.setdefault("transfer", {"status": "idle", "filesLeft": 0, "errors": 0})
-    return ""
-
-
-def cmd_drive(state: dict[str, Any], options: dict[str, Any]) -> str:
-    mounting = "--mount" in options
-    if mounting == bool(options.get("--unmount")):
-        raise UsageError("drive needs exactly one of --mount or --unmount")
-    require_login(state)
-    if not mounting:
-        state["drive"] = ""
-        return ""
-    raw_path = options["--mount"]
-    if not raw_path or not os.path.isabs(raw_path):
-        raise CliError("CLIInvalidDriveMountPath")
-    path = os.path.normpath(raw_path)
-    real = guard(path, "Drive mount path")
-    for tresor in tresors(state):
-        sync_path = tresor.get("syncPath")
-        if sync_path and inside(path, sync_path):
-            raise CliError("CLIInvalidDriveMountPath")
-    if not os.path.isdir(real):
-        if not os.path.isdir(os.path.dirname(real)) or os.path.lexists(real):
-            raise CliError("CLIInvalidDriveMountPath")
-        try:
-            os.mkdir(real)
-        except OSError:
-            raise CliError("CLIInvalidDriveMountPath") from None
-    state["drive"] = path
     return ""
 
 
@@ -555,7 +593,6 @@ HANDLERS = {
     "start": cmd_start,
     "stop": cmd_stop,
     "sync": cmd_sync,
-    "drive": cmd_drive,
     "logout": cmd_logout,
     "login": cmd_login,
     "logging": cmd_logging,
@@ -664,6 +701,7 @@ def run(argv: list[str]) -> int:
                 exit_code = 2
         if exit_code == 0 or failure is not None:
             store.save()
+        write_proc(SANDBOX_ROOT, store.data)
     finally:
         store.close()
 

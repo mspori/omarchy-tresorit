@@ -7,7 +7,7 @@ import "../Model.js" as Model
 // The system folder chooser for a custom sync folder (contracts §14),
 // non-visual. pick(row, syncRoot) runs
 //
-//   zenity --file-selection --directory --title=<Choose a folder for NAME>
+//   zenity --file-selection --directory --title=<Choose the folder for NAME's files>
 //          --filename=<start>/
 //
 // as an argument list, never through a shell. The start folder is the one
@@ -54,7 +54,7 @@ Item {
   function title(name) {
     var template = strings ? strings.t("tresor.pickerTitle") : ""
     if (typeof template !== "string" || template === "" || template === "tresor.pickerTitle")
-      template = "Choose a folder for %1"
+      template = "Choose the folder for %1's files"
     return template.arg(String(name || ""))
   }
 

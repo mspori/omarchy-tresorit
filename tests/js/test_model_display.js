@@ -321,6 +321,15 @@ for (const [pending, label] of Object.entries(PENDING_ROW)) {
   assert.deepEqual(meta(synced("D", { pending })), { text: label, location: "", status: label, custom: false, urgent: false })
 }
 assert.equal(meta(synced("D", { pending: "bogus" })).text, "~/Tresorit/D · Up to date")
+// Enabling and moving name the folder they go to (pendingPath, T59): a sync
+// with no confirmation still shows where the files will land. The location
+// is a part of its own, so the view elides the path and keeps the label.
+assert.deepEqual(meta(row("A", { pending: "enabling", pendingPath: HOME + "/Tresorit/A" })),
+  { text: "~/Tresorit/A · Starting sync…", location: "~/Tresorit/A", status: "Starting sync…", custom: false, urgent: false })
+assert.equal(meta(synced("D", { pending: "moving", pendingPath: "/mnt/x/D" })).text, "/mnt/x/D · Moving…")
+// Other pending states ignore it.
+assert.equal(meta(synced("D", { pending: "disabling", pendingPath: HOME + "/Tresorit/D" })).text, "Stopping sync…")
+assert.equal(meta(row("A", { pending: "forgetting", pendingPath: HOME + "/A" })).text, "Forgetting folder…")
 
 // Markup and placeholder-looking names and paths pass through untouched.
 const evil = synced("<b>x</b>", { syncPath: HOME + "/<i>%2 $& %1</i>", usesDefaultPath: false, transfer: { status: "syncing", filesLeft: 2, errors: 0 } })
@@ -355,37 +364,69 @@ assert.deepEqual(sw(synced("D", { canDisable: false }), true), { visible: true, 
 assert.equal(sw(row("A", { canEnable: false, canDisable: true }), true).enabled, false)
 assert.equal(sw(row("A"), "yes").enabled, false)
 assert.deepEqual(sw(undefined, true), { visible: false, checked: false, enabled: false, busy: false })
+// Why it can't be used.
+assert.equal(Model.rowSwitchReason(synced("D"), true), "")
+assert.equal(Model.rowSwitchReason(synced("D"), false), "paused")
+assert.equal(Model.rowSwitchReason(row("A", { pending: "enabling" }), true), "pending")
+assert.equal(Model.rowSwitchReason(synced("D", { canDisable: false }), true), "cantChange")
 
 // ---------------------------------------------------------------------------
-// tresorActions
+// Row kinds, the row icon (T62), opening and asking where to sync
 
 {
-  const acts = Model.tresorActions
-  const linked = { linkedPath: "/home/u/Work/Old", linkedPathUsable: true, usesDefaultPath: false }
-  // Synced at the default location: no "use default".
-  assert.deepEqual(acts(synced("D", { canMove: true }), true), ["open", "reveal", "change"])
-  // Synced to a custom folder.
-  assert.deepEqual(acts(synced("D", { canMove: true, usesDefaultPath: false }), true), ["open", "reveal", "change", "default"])
-  assert.deepEqual(acts(synced("D", { canMove: false, usesDefaultPath: false }), true), ["open", "reveal"], "no move rights")
-  // Available: syncing comes first.
-  assert.deepEqual(acts(row("A"), true), ["sync", "custom"])
-  // Remembered somewhere other than the default: the default is offered too.
-  assert.deepEqual(acts(row("A", Object.assign({ canForget: true }, linked)), true),
-    ["sync", "syncDefault", "custom", "open", "reveal", "forget"])
-  // Remembered at the default location: once is enough.
-  assert.deepEqual(acts(row("A", { linkedPath: row("A").defaultPath, linkedPathUsable: true }), true),
-    ["sync", "custom", "open", "reveal"])
-  // A remembered folder that is gone: nothing to open, still forgettable.
-  assert.deepEqual(acts(row("A", { linkedPath: "/home/u/Gone", linkedPathUsable: false, canForget: true }), true),
-    ["sync", "custom", "forget"])
-  assert.deepEqual(acts(row("A", { canEnable: false }), true), [], "nothing applies")
-  // Paused: no changes that need the daemon; opening and forgetting stay.
-  assert.deepEqual(acts(synced("D", { canMove: true, usesDefaultPath: false }), false), ["open", "reveal"])
-  assert.deepEqual(acts(row("A", Object.assign({ canForget: true }, linked)), false), ["open", "reveal", "forget"])
-  // While an action runs: no changes at all.
-  assert.deepEqual(acts(synced("D", { canMove: true, pending: "moving" }), true), ["open", "reveal"])
-  assert.deepEqual(acts(row("A", { pending: "enabling", canForget: true }), true), [])
-  assert.deepEqual(acts(undefined, true), [])
+  const linked = { linkedPath: "/home/u/Work/Old", linkedPathUsable: true, usesDefaultPath: false, canForget: true }
+  const gone = { linkedPath: "/home/u/Gone", linkedPathUsable: false, canForget: true }
+  const icon = Model.rowIcon
+
+  // Kinds, as drawn: pending rows sit where they are going.
+  assert.equal(Model.rowKind(synced("D")), "synced")
+  assert.equal(Model.rowKind(row("A")), "available")
+  assert.equal(Model.rowKind(row("A", linked)), "remembered")
+  assert.equal(Model.rowKind(row("A", gone)), "remembered", "a remembered folder that is gone")
+  assert.equal(Model.rowKind(row("A", { pending: "enabling" })), "synced")
+  assert.equal(Model.rowKind(synced("D", { pending: "disabling" })), "remembered", "keeps its folder")
+  assert.equal(Model.rowKind(row("A", Object.assign({ pending: "forgetting" }, linked))), "remembered")
+  assert.equal(Model.rowKind(undefined), "available")
+
+  // Synced: change folder, needs the daemon and move rights.
+  assert.deepEqual(icon(synced("D"), true), { action: "change", enabled: true, reason: "" })
+  assert.deepEqual(icon(synced("D"), false), { action: "change", enabled: false, reason: "paused" })
+  assert.deepEqual(icon(synced("D", { pending: "moving" }), true), { action: "change", enabled: false, reason: "pending" })
+  assert.deepEqual(icon(synced("D", { canMove: false }), true), { action: "", enabled: false, reason: "" }, "no move rights")
+  // Remembered: forget folder, also while paused.
+  assert.deepEqual(icon(row("A", linked), true), { action: "forget", enabled: true, reason: "" })
+  assert.deepEqual(icon(row("A", linked), false), { action: "forget", enabled: true, reason: "" })
+  assert.deepEqual(icon(row("A", gone), true), { action: "forget", enabled: true, reason: "" })
+  assert.deepEqual(icon(row("A", Object.assign({ pending: "forgetting" }, linked)), true),
+    { action: "forget", enabled: false, reason: "pending" })
+  assert.deepEqual(icon(row("A", Object.assign({}, linked, { canForget: false })), true), { action: "", enabled: false, reason: "" })
+  // Not on this device: only the switch.
+  assert.deepEqual(icon(row("A"), true), { action: "", enabled: false, reason: "" })
+  assert.deepEqual(icon(undefined, true), { action: "", enabled: false, reason: "" })
+  // Starting or stopping keeps the icon the row has now, disabled.
+  assert.deepEqual(icon(synced("D", { pending: "disabling" }), true), { action: "change", enabled: false, reason: "pending" })
+  assert.deepEqual(icon(row("A", Object.assign({ pending: "enabling" }, linked)), true),
+    { action: "forget", enabled: false, reason: "pending" })
+  assert.deepEqual(icon(row("A", { pending: "enabling" }), true), { action: "", enabled: false, reason: "" }, "nothing before, nothing now")
+
+  // One-line names and one-pass placeholders.
+  assert.equal(Model.oneLine("Q1\nReports\r\nfinal\u2028x"), "Q1 Reports final x")
+  assert.equal(Model.oneLine(null), "")
+  assert.equal(Model.fillPlaceholders("%1 (%2)", ["Sync to /home/u/%2 and %1", "Space"]), "Sync to /home/u/%2 and %1 (Space)")
+
+  // Opening: the synced folder, or a remembered one that is still there.
+  assert.equal(Model.rowOpenable(synced("D")), true)
+  assert.equal(Model.rowOpenable(row("A", linked)), true)
+  assert.equal(Model.rowOpenable(row("A", gone)), false)
+  assert.equal(Model.rowOpenable(row("A")), false)
+  assert.equal(Model.rowOpenable(null), false)
+
+  // Asking where to sync: only when the default location would be used.
+  assert.equal(Model.rowAsksWhere(row("A")), true)
+  assert.equal(Model.rowAsksWhere(row("A", gone)), true, "the remembered folder is gone")
+  assert.equal(Model.rowAsksWhere(row("A", linked)), false, "one click back to the remembered folder")
+  assert.equal(Model.rowAsksWhere(synced("D")), false)
+
   assert.equal(Model.rowTargetFolder(row("A", linked)), "/home/u/Work/Old")
   assert.equal(Model.rowTargetFolder(row("A", { linkedPath: "/home/u/Gone", linkedPathUsable: false })), row("A").defaultPath)
   assert.equal(Model.rowTargetFolder(null), "")
@@ -403,15 +444,15 @@ const base = { tresorId: "docs", tresorName: "Documents", path: HOME + "/Tresori
 
 const merge = ct(Object.assign({}, base, { kind: "merge-folder", entryCount: 14 }))
 assert.equal(merge.title, "Sync into a folder that isn't empty?")
-assert.equal(plain(merge.message), "~/Tresorit/Documents already contains 14 items. They stay there and will be uploaded to Documents.")
+assert.equal(plain(merge.message), "Documents will sync to ~/Tresorit/Documents. Files go directly into this folder. The 14 items already in it stay and are uploaded too.")
 assert.equal(merge.confirmLabel, "Sync here")
 assert.equal(merge.destructive, false)
 assert.equal(plain(ct(Object.assign({}, base, { kind: "merge-folder", entryCount: 1 })).message),
-  "~/Tresorit/Documents already contains 1 item. It stays there and will be uploaded to Documents.")
+  "Documents will sync to ~/Tresorit/Documents. Files go directly into this folder. The 1 item already in it stays and is uploaded too.")
 
 const move = ct(Object.assign({}, base, { kind: "move-folder", path: HOME + "/Work/Docs" }))
 assert.equal(move.title, "Move the sync folder?")
-assert.equal(plain(move.message), "Documents will sync to ~/Work/Docs from now on. The old folder stays on disk with its files.")
+assert.equal(plain(move.message), "Documents will sync to ~/Work/Docs. Files go directly into this folder. The old folder stays on disk with its files.")
 assert.equal(move.confirmLabel, "Move")
 assert.equal(move.destructive, false)
 
@@ -443,7 +484,7 @@ assert.equal(ct(null), null)
 assert.equal(ct(undefined), null)
 // Without home the path stays absolute; without a name the id stands in.
 assert.equal(plain(Model.confirmationText({ kind: "move-folder", tresorId: "t1", path: "/home/u/X" }).message),
-  "t1 will sync to /home/u/X from now on. The old folder stays on disk with its files.")
+  "t1 will sync to /home/u/X. Files go directly into this folder. The old folder stays on disk with its files.")
 // Markup and placeholders in names and paths pass through untouched.
 assert.equal(plain(ct({ kind: "forget-folder", tresorName: "<b>%2</b>", path: "/p/$&%1" }).message),
   "Tresorit will no longer remember /p/$&%1 as the folder for <b>%2</b>. No files are deleted.")
@@ -467,7 +508,7 @@ assert.equal(plain(ct({ kind: "forget-folder", tresorName: "<b>%2</b>", path: "/
 
 // Break opportunities: after each "/" (not a trailing one) and inside long
 // runs; the characters shown stay the same.
-assert.ok(move.message.indexOf(" to ~/" + ZWSP + "Work/" + ZWSP + "Docs from") >= 0, move.message)
+assert.ok(move.message.indexOf(" to ~/" + ZWSP + "Work/" + ZWSP + "Docs. Files") >= 0, move.message)
 assert.equal(Model.breakable("/a/b/"), "/" + ZWSP + "a/" + ZWSP + "b/")
 assert.equal(Model.breakable("short name"), "short name")
 assert.equal(Model.breakable(""), "")
@@ -571,6 +612,30 @@ assert.equal(Model.breakable(""), "")
   assert.equal(Model.pickerStartFolder(null, "relative/root", "/home/u"), "/home/u/", "a relative root is skipped")
   assert.equal(Model.pickerStartFolder({}, "/", ""), "", "/ alone is never a start folder")
   assert.equal(Model.pickerStartFolder(undefined, undefined, undefined), "")
+}
+
+// T58: a recent row seen finishing a transfer reads by its sync time.
+{
+  const modified = { tresorName: "Documents", folder: "", modifiedTs: 100 }
+  const synced = Object.assign({}, modified, { syncedTs: 200, direction: "download" })
+  assert.equal(Model.recentSynced(modified), false)
+  assert.equal(Model.recentSynced(synced), true)
+  assert.equal(Model.recentSynced(Object.assign({}, modified, { syncedTs: 0 })), false, "0 is no time")
+  assert.equal(Model.recentSynced(Object.assign({}, modified, { syncedTs: "x" })), false)
+  assert.equal(Model.recentSynced(null), false)
+  assert.equal(Model.recentTimestamp(modified), 100)
+  assert.equal(Model.recentTimestamp(synced), 200)
+  assert.equal(Model.recentTimestamp(null), undefined)
+  assert.equal(Model.recentWhenText(modified, "5 min ago"), "5 min ago")
+  assert.equal(Model.recentWhenText(synced, "5 min ago"), "synced 5 min ago")
+  assert.equal(Model.recentWhenText(synced, "just now"), "synced just now")
+  assert.equal(Model.recentWhenText(synced, ""), "", "no time, no label")
+  const tr = function(key, english) { return key === "activity.syncedWhen" ? "sync: %1" : english }
+  assert.equal(Model.recentWhenText(synced, "2 h ago", tr), "sync: 2 h ago", "translated")
+  const now = 1766150000 * 1000
+  const when = Model.relativeTime(Model.recentTimestamp({ modifiedTs: 1, syncedTs: 1766150000 - 120 }), now,
+    undefined, undefined, undefined, true)
+  assert.equal(Model.recentWhenText({ syncedTs: 1 }, when), "synced 2 min ago")
 }
 
 console.log("test_model_display: ok")

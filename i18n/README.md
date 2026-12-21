@@ -53,7 +53,7 @@ values are plural entries. Namespaces:
 | `tresor.*` | tresor rows and their actions |
 | `activity.*` | activity tab |
 | `setup.*` | sign-in / install / start cards |
-| `account.*`, `drive.*` | account section, Tresorit Drive row |
+| `account.*` | account footer |
 | `confirm.*` | confirmation dialogs |
 | `notify.*` | desktop notifications |
 | `tooltip.*` | bar button tooltip, one per bar status |

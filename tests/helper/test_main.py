@@ -474,6 +474,7 @@ class Protocol(unittest.TestCase):
         self.assertEqual(payload["confirmation"], {
             "kind": "merge-folder", "tresorId": "T1", "tresorName": "Documents",
             "path": "/home/u/Tresorit/Documents", "entryCount": 3,
+                "folderId": "",
         })
 
     def test_failed_and_indeterminate(self) -> None:

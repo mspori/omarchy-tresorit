@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.0.1 (2026-12-21)
+
+### Fixed
+
+- The question before syncing into a folder that isn't empty, and before
+  moving a tresor, now holds for the exact folder it described. If that
+  folder is replaced or its contents change while the question is open, the
+  plugin asks again and never syncs the other folder. Found in the
+  marketplace review.
+
 ## 2.0.0 (2026-12-21)
 
 A full rewrite of the plugin. It was tested on a real account before release.

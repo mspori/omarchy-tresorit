@@ -169,8 +169,16 @@ Every command except `status`, `activity`, `recent` and `login` prints:
 - `error` (when `failed` or `indeterminate`):
   `{"code": "CLIInvalidTresorId" | "plugin.<name>", "messageKey": "error.…", "message": "English fallback", "detail": "trimmed raw description or empty"}`.
 - `confirmation` (when `needs-confirmation`):
-  `{"kind": "merge-folder" | "move-folder" | "forget-folder" | "sign-out" | "unlink-device", "tresorId": "", "tresorName": "", "path": "", "entryCount": 0}`.
-  The UI shows the dialog and re-runs the same command with `--confirmed`.
+  `{"kind": "merge-folder" | "move-folder" | "forget-folder" | "sign-out" | "unlink-device", "tresorId": "", "tresorName": "", "path": "", "entryCount": 0, "folderId": ""}`.
+  The UI shows the dialog and re-runs the same command with `--confirmed`,
+  `--confirmed-path <path>` and, for `merge-folder` and `move-folder`,
+  `--confirmed-id <folderId>`. `folderId` names the directory the helper
+  described: its device, inode and change time, or `absent` for a default
+  folder that doesn't exist yet. On the rerun the helper compares the folder
+  as it is then. Another name is `plugin.folderChanged`. The same name but
+  another directory, or changed entries, is answered with a fresh
+  confirmation, so the user sees what would really be synced. The helper
+  looks once more right before it hands the folder to Tresorit.
 - Exit codes: 0 done, 3 needs-confirmation, 4 indeterminate (e.g. timeout of a
   mutating command), 1 failed, 2 usage error. QML trusts the JSON; exit codes
   are for logs and tests.
@@ -178,6 +186,13 @@ Every command except `status`, `activity`, `recent` and `login` prints:
   non-empty and isn't already this tresor's remembered folder; `sync-move`
   always; `forget`, `logout`, `unlink` always. `sync-disable`, `start`, `stop`
   never.
+
+*Why the name is not enough:* a folder can be renamed away and another one
+put in its place while the dialog is open. With only the name compared, the
+confirmed action would then upload a folder the user never saw. Tresorit's
+CLI takes a path, so a swap in the instant between the last look and the
+CLI call can't be ruled out; the check makes that window as short as the
+plugin can.
 
 *Why confirmations live in the helper:* the helper is the layer that can see
 the folder contents and the remembered paths, so it decides when an action is

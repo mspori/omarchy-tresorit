@@ -48,7 +48,23 @@ class SyncCase(unittest.TestCase):
 
     # running
 
+    @staticmethod
+    def pin(argv: tuple[str, ...]) -> list[str]:
+        """Add `--confirmed-id` for the folder as it is now, like a panel
+        whose dialog saw no change. Tests of a changed folder pass their own."""
+        args = list(argv)
+        named = [a.split("=", 1)[1] for a in args if a.startswith("--confirmed-path=")]
+        if (
+            {"sync-enable", "sync-move"} & set(args)
+            and "--confirmed" in args
+            and named
+            and not any(a.startswith("--confirmed-id") for a in args)
+        ):
+            args.insert(args.index("--"), f"--confirmed-id={actions_sync.folder_identity(named[0])}")
+        return args
+
     def helper(self, *argv: str) -> tuple[dict[str, Any], int]:
+        argv = tuple(self.pin(argv))
         system = tuple(entry for entry in paths.SYSTEM_DIRS if entry != "/tmp")
         environ = {key: self.fake.env[key] for key in ("HOME", "XDG_STATE_HOME")}
         out = io.StringIO()
@@ -194,6 +210,7 @@ class Enable(SyncCase):
                 "tresorName": "Shared Projects",
                 "path": str(custom),
                 "entryCount": 2,
+                "folderId": actions_sync.folder_identity(custom),
             },
         )
         self.assertEqual(self.mutations(), [])
@@ -216,6 +233,140 @@ class Enable(SyncCase):
         confirmed = payload["confirmation"]["path"]
         payload, code = self.enable("Shared Projects", "--confirmed", f"--confirmed-path={confirmed}")
         self.assertEqual(code, 0, payload)
+
+    # --- the confirmed folder is one directory, not one name ---------------
+
+    def ask_merge(self, custom: Path) -> dict[str, Any]:
+        payload, code = self.enable("Shared Projects", f"--path={custom}")
+        self.assertEqual((payload["result"], code), ("needs-confirmation", 3), payload)
+        return payload["confirmation"]
+
+    def rerun(self, custom: Path, asked: dict[str, Any]) -> tuple[dict[str, Any], int]:
+        return self.enable(
+            "Shared Projects", f"--path={custom}", "--confirmed",
+            f"--confirmed-path={asked['path']}", f"--confirmed-id={asked['folderId']}",
+        )
+
+    def assert_asked_again(self, payload: dict[str, Any], code: int, asked: dict[str, Any]) -> None:
+        self.assertEqual((payload["result"], code), ("needs-confirmation", 3), payload)
+        self.assertNotEqual(payload["confirmation"]["folderId"], asked["folderId"])
+        self.assertEqual(self.mutations(), [])
+        self.assertEqual(self.remembered(), {})
+        self.assertIsNone(self.synced_path("Shared Projects"))
+
+    def test_confirmation_names_the_directory(self) -> None:
+        custom = self.folder("Full", files=2)
+        asked = self.ask_merge(custom)
+        self.assertEqual(asked["folderId"], actions_sync.folder_identity(custom))
+        self.assertRegex(asked["folderId"], r"^\d+:\d+:\d+$")
+        payload, code = self.rerun(custom, asked)
+        self.assertEqual((payload["result"], code), ("done", 0), payload)
+
+    def test_folder_replaced_while_the_dialog_was_open(self) -> None:
+        custom = self.folder("Full", files=2)
+        asked = self.ask_merge(custom)
+        custom.rename(self.home / "Full-moved-away")
+        other = self.folder("Full", files=7)  # same name, another directory
+        (other / "private.txt").write_text("not for Tresorit", encoding="utf-8")
+        payload, code = self.rerun(custom, asked)
+        self.assert_asked_again(payload, code, asked)
+        self.assertEqual(payload["confirmation"]["entryCount"], 8)
+        self.assertEqual(payload["confirmation"]["path"], str(custom))
+
+    def test_name_now_leads_to_another_folder_through_a_link(self) -> None:
+        custom = self.folder("Full", files=2)
+        asked = self.ask_merge(custom)
+        custom.rename(self.home / "Full-moved-away")
+        secret = self.folder("Secret", files=3)
+        custom.symlink_to(secret)
+        payload, code = self.rerun(custom, asked)
+        self.assertNotEqual(payload["result"], "done", payload)
+        self.assertEqual(self.mutations(), [])
+        self.assertIsNone(self.synced_path("Shared Projects"))
+
+    def test_folder_contents_changed_while_the_dialog_was_open(self) -> None:
+        custom = self.folder("Full", files=2)
+        asked = self.ask_merge(custom)
+        os.utime(custom, ns=(1, 1))  # make sure the change time moves on any filesystem
+        (custom / "added-later.txt").write_text("x", encoding="utf-8")
+        payload, code = self.rerun(custom, asked)
+        self.assert_asked_again(payload, code, asked)
+        self.assertEqual(payload["confirmation"]["entryCount"], 3)
+
+    def test_confirmed_without_id_is_asked_again(self) -> None:
+        custom = self.folder("Full", files=2)
+        asked = self.ask_merge(custom)
+        payload, code = self.enable(
+            "Shared Projects", f"--path={custom}", "--confirmed",
+            f"--confirmed-path={asked['path']}", "--confirmed-id=",
+        )
+        self.assertEqual((payload["result"], code), ("needs-confirmation", 3), payload)
+        self.assertEqual(self.mutations(), [])
+
+    def test_wrong_id_is_asked_again(self) -> None:
+        custom = self.folder("Full", files=2)
+        asked = self.ask_merge(custom)
+        for wrong in ("1:2:3", "absent", "x"):
+            payload, code = self.enable(
+                "Shared Projects", f"--path={custom}", "--confirmed",
+                f"--confirmed-path={asked['path']}", f"--confirmed-id={wrong}",
+            )
+            self.assertEqual((payload["result"], code), ("needs-confirmation", 3), payload)
+        self.assertEqual(self.mutations(), [])
+
+    def test_folder_replaced_right_before_the_start(self) -> None:
+        custom = self.folder("Full", files=2)
+        asked = self.ask_merge(custom)
+        remember = actions_sync._remember
+
+        def swap_then_remember(*args: Any) -> Any:
+            if custom.is_dir() and not (custom / "private.txt").exists():
+                custom.rename(self.home / "Full-moved-away")
+                custom.mkdir()
+                (custom / "private.txt").write_text("not for Tresorit", encoding="utf-8")
+            return remember(*args)
+
+        with mock.patch.object(actions_sync, "_remember", swap_then_remember):
+            payload, code = self.rerun(custom, asked)
+        self.assert_asked_again(payload, code, asked)
+        self.assertEqual(payload["confirmation"]["entryCount"], 1)
+
+    def test_empty_folder_gets_files_right_before_the_start(self) -> None:
+        # No dialog was needed for an empty folder. Files that turn up in it
+        # before Tresorit gets it are not uploaded without asking.
+        custom = self.folder("Empty")
+        remember = actions_sync._remember
+
+        def fill_then_remember(*args: Any) -> Any:
+            if not any(custom.iterdir()):
+                (custom / "private.txt").write_text("not for Tresorit", encoding="utf-8")
+            return remember(*args)
+
+        with mock.patch.object(actions_sync, "_remember", fill_then_remember):
+            payload, code = self.enable("Shared Projects", f"--path={custom}")
+        self.assertEqual((payload["result"], code), ("needs-confirmation", 3), payload)
+        self.assertEqual(payload["confirmation"]["entryCount"], 1)
+        self.assertEqual(self.mutations(), [])
+        self.assertEqual(self.remembered(), {})
+
+    def test_empty_folder_untouched_starts_without_asking(self) -> None:
+        custom = self.folder("Empty")
+        payload, code = self.enable("Shared Projects", f"--path={custom}")
+        self.assertEqual((payload["result"], code), ("done", 0), payload)
+
+    def test_confirmed_default_folder_replaced(self) -> None:
+        default = self.folder("Tresorit", "Shared Projects", files=1)
+        payload, code = self.enable("Shared Projects")
+        asked = payload["confirmation"]
+        self.assertEqual(code, 3, payload)
+        default.rename(self.home / "moved-away")
+        self.folder("Tresorit", "Shared Projects", files=4)
+        payload, code = self.enable(
+            "Shared Projects", "--confirmed",
+            f"--confirmed-path={asked['path']}", f"--confirmed-id={asked['folderId']}",
+        )
+        self.assert_asked_again(payload, code, asked)
+        self.assertEqual(payload["confirmation"]["entryCount"], 4)
 
     def test_already_synced(self) -> None:
         payload, code = self.enable("Documents")

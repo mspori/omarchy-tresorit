@@ -77,6 +77,7 @@ class Move(MoveCase):
                 "tresorName": "Documents",
                 "path": str(new),
                 "entryCount": 2,
+                "folderId": actions_sync.folder_identity(new),
             },
         )
         self.assert_unmoved()
@@ -253,6 +254,94 @@ class MoveRefusals(MoveCase):
         self.assertEqual(self.fake.calls(), [])
 
 
+class MoveConfirmedDirectory(MoveCase):
+    """A confirmation pins one directory, not one name (§3)."""
+
+    def ask(self, *options: str) -> dict[str, Any]:
+        payload, code = self.move("Documents", *options)
+        self.assertEqual((payload["result"], code), ("needs-confirmation", 3), payload)
+        return payload["confirmation"]
+
+    def rerun(self, asked: dict[str, Any], *options: str) -> tuple[dict[str, Any], int]:
+        return self.move(
+            "Documents", *options, "--confirmed",
+            f"--confirmed-path={asked['path']}", f"--confirmed-id={asked['folderId']}",
+        )
+
+    def assert_asked_again(self, payload: dict[str, Any], code: int, asked: dict[str, Any]) -> None:
+        self.assertEqual((payload["result"], code), ("needs-confirmation", 3), payload)
+        self.assertNotEqual(payload["confirmation"]["folderId"], asked["folderId"])
+        self.assert_unmoved()
+
+    def test_confirmation_names_the_directory(self) -> None:
+        new = self.folder("New", files=2)
+        asked = self.ask(f"--path={new}")
+        self.assertEqual(asked["folderId"], actions_sync.folder_identity(new))
+        payload, code = self.rerun(asked, f"--path={new}")
+        self.assertEqual((payload["result"], code), ("done", 0), payload)
+
+    def test_folder_replaced_while_the_dialog_was_open(self) -> None:
+        new = self.folder("New")
+        asked = self.ask(f"--path={new}")
+        new.rename(self.home / "New-moved-away")
+        self.folder("New", files=6)
+        payload, code = self.rerun(asked, f"--path={new}")
+        self.assert_asked_again(payload, code, asked)
+        self.assertEqual(payload["confirmation"]["entryCount"], 6)
+
+    def test_confirmed_without_id_is_asked_again(self) -> None:
+        new = self.folder("New")
+        asked = self.ask(f"--path={new}")
+        payload, code = self.move(
+            "Documents", f"--path={new}", "--confirmed", f"--confirmed-path={asked['path']}", "--confirmed-id="
+        )
+        self.assertEqual((payload["result"], code), ("needs-confirmation", 3), payload)
+        self.assert_unmoved()
+
+    def test_missing_default_folder_is_pinned_as_absent(self) -> None:
+        self.relocate_documents()
+        default = self.root / "Documents"
+        asked = self.ask("--default")
+        self.assertEqual(asked["folderId"], "absent")
+        payload, code = self.rerun(asked, "--default")
+        self.assertEqual((payload["result"], code), ("done", 0), payload)
+        self.assertEqual(self.synced_path("Documents"), str(default))
+
+    def test_missing_default_folder_appeared_with_files(self) -> None:
+        self.relocate_documents()
+        default = self.root / "Documents"
+        asked = self.ask("--default")
+        default.mkdir(parents=True)
+        (default / "private.txt").write_text("not for Tresorit", encoding="utf-8")
+        payload, code = self.rerun(asked, "--default")
+        self.assert_asked_again(payload, code, asked)
+        self.assertEqual(payload["confirmation"]["entryCount"], 1)
+
+    def test_folder_replaced_after_the_old_sync_stopped(self) -> None:
+        new = self.folder("New")
+        asked = self.ask(f"--path={new}")
+        remember = actions_sync._remember
+
+        def swap_then_remember(*args: Any) -> Any:
+            if new.is_dir() and not (new / "private.txt").exists():
+                new.rename(self.home / "New-moved-away")
+                new.mkdir()
+                (new / "private.txt").write_text("not for Tresorit", encoding="utf-8")
+            return remember(*args)
+
+        with mock.patch.object(actions_sync, "_remember", swap_then_remember):
+            payload, code = self.rerun(asked, f"--path={new}")
+        self.assert_failed(payload, code, "plugin.folderChanged")
+        # The new folder never reached Tresorit; the old sync runs again.
+        self.assertEqual(
+            self.mutations(),
+            [["sync", "--stop", "Documents"], ["sync", "--start", "Documents", "--path", str(self.old)]],
+        )
+        self.assertEqual(self.remembered(), {"Documents": str(self.old)})
+        self.assertEqual(self.synced_path("Documents"), str(self.old))
+        self.assert_old_files_kept()
+
+
 class MoveRollback(MoveCase):
     def run_move(self, *options: str, **kwargs: Any) -> tuple[dict[str, Any], int]:
         return self.move("Documents", *options, "--confirmed", **kwargs)
@@ -396,6 +485,7 @@ class Forget(SyncCase):
                 "tresorName": "Shared Projects",
                 "path": str(self.linked),
                 "entryCount": 0,
+                "folderId": "",
             },
         )
         self.assertEqual(self.state_text(), before)

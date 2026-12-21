@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.mspori.tresorit",
   "name": "Tresorit",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "author": "Michael Spori",
   "license": "MIT",
   "description": "Tresorit in the Omarchy bar: sync status at a glance, one-click selective tresor sync, recent activity and account controls.",

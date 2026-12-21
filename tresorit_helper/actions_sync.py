@@ -1,8 +1,8 @@
 """Per-tresor sync commands (contracts §2, §3, §9).
 
-    sync-enable --account-key K [--path P] [--confirmed --confirmed-path P] -- <id>
+    sync-enable --account-key K [--path P] [--confirmed --confirmed-path P --confirmed-id I] -- <id>
     sync-disable -- <id>
-    sync-move --account-key K (--path P | --default) [--confirmed --confirmed-path P] -- <id>
+    sync-move --account-key K (--path P | --default) [--confirmed --confirmed-path P --confirmed-id I] -- <id>
     forget --account-key K [--confirmed --confirmed-path P] -- <id>
 
 `sync-move` and `forget` are documented at their functions below.
@@ -24,9 +24,12 @@ Order of work in `sync-enable`, so a refusal changes nothing:
    and remembered folders, Drive and, for custom and default folders, the
    sync root);
 3. a non-empty folder that isn't this tresor's remembered one needs
-   `--confirmed --confirmed-path <folder>` (`merge-folder`, exit 3); a
-   rerun whose folder is no longer the confirmed one fails with
-   `plugin.folderChanged`;
+   `--confirmed --confirmed-path <folder> --confirmed-id <folderId>`
+   (`merge-folder`, exit 3). A rerun whose folder has another name fails
+   with `plugin.folderChanged`. A rerun whose folder has the same name but
+   is no longer the directory the confirmation described (`folderId`:
+   device, inode and change time) gets a fresh confirmation, and so does one
+   that changes before step 6;
 4. create the default folder if it is missing (0700), then count again;
 5. remember the folder in the state file (a failure starts nothing);
 6. `tresorit-cli sync --start <id> --path <folder>`. A timeout is
@@ -42,6 +45,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import stat
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -325,6 +329,34 @@ def _remember(account: str, tresor_id: str, path: str | None) -> str | None:
         raise PluginError(state.WRITE_FAILED, str(error)) from error
 
 
+ABSENT = "absent"
+
+
+def folder_identity(path: str | Path) -> str:
+    """Which directory `path` names right now, for a confirmation to pin.
+
+    Device, inode and change time of the directory the path leads to, so a
+    folder that was replaced, or whose entries changed, is not the confirmed
+    one any more. `ABSENT` for a folder that doesn't exist yet. Empty when it
+    can't be told (unreadable, not a directory): that never matches.
+    """
+    try:
+        info = os.stat(path)
+    except FileNotFoundError:
+        return ABSENT
+    except (OSError, ValueError):
+        return ""
+    if not stat.S_ISDIR(info.st_mode):
+        return ""
+    return f"{info.st_dev}:{info.st_ino}:{info.st_ctime_ns}"
+
+
+def _is_confirmed_folder(args: argparse.Namespace, path: str | Path) -> bool:
+    """The folder is still the very directory the user was shown (§3)."""
+    current = folder_identity(path)
+    return bool(current) and current == getattr(args, "confirmed_id", "")
+
+
 def sync_enable(args: argparse.Namespace, ctx: Context) -> protocol.Envelope:
     refuse_dash(args.tresor_id)
     sync = sync_context(ctx, args.tresor_id, args.account_key)
@@ -341,23 +373,35 @@ def sync_enable(args: argparse.Namespace, ctx: Context) -> protocol.Envelope:
     if args.confirmed and args.confirmed_path and not _same_folder(args.confirmed_path, target.path):
         return protocol.failed(PluginError("plugin.folderChanged", "the folder to use is not the confirmed one"))
 
+    pinned: list[str] = []  # the directory the last check allowed (empty, or confirmed)
+
     def merge_check() -> protocol.Envelope | None:
         """None when the folder may be used as it is now; else the refusal to return."""
         if is_own_folder:
             return None
+        # Identity first, then the count: a change in between shows up at the
+        # last look before the start.
+        identity = folder_identity(target.path)
         count = _entry_count(target.path)
         if count == 0:
+            pinned.append(identity)  # an empty folder must still be this one, empty
             return None
         if args.confirmed:
-            if args.confirmed_path:
-                return None  # checked above: the very folder the user confirmed
-            return protocol.failed(PluginError("plugin.folderChanged", "--confirmed without --confirmed-path"))
+            if not args.confirmed_path:
+                return protocol.failed(PluginError("plugin.folderChanged", "--confirmed without --confirmed-path"))
+            # The name was checked above. The name alone proves nothing: the
+            # folder may have been replaced while the dialog was open. Only
+            # the same directory, unchanged, is the one the user confirmed.
+            if identity and identity == args.confirmed_id:
+                pinned.append(identity)
+                return None
         return protocol.needs_confirmation(
             MERGE_FOLDER,
             tresor_id=tresor.id,
             tresor_name=tresor.name,
             path=str(target.path),
             entry_count=count,
+            folder_id=identity,
         )
 
     refusal = merge_check()
@@ -379,6 +423,29 @@ def sync_enable(args: argparse.Namespace, ctx: Context) -> protocol.Envelope:
     except PluginError as error:
         locations.remove_created(created)
         return protocol.failed(error)
+
+    # Last look before Tresorit gets the folder: it must still be the
+    # directory the check allowed, unchanged. If not, check it again as it is
+    # now, and ask when it has files the user hasn't confirmed.
+    def undo() -> None:
+        try:
+            _remember(sync.account, tresor.id, previous)
+        except PluginError as error:
+            _log(f"could not restore the remembered folder: {error.detail}")
+        locations.remove_created(created)
+
+    if pinned:
+        for _attempt in range(2):
+            if folder_identity(folder) == pinned[-1]:
+                break
+            args.confirmed = False  # what was confirmed is not what is there now
+            refusal = merge_check()
+            if refusal is not None:
+                undo()
+                return refusal
+        else:
+            undo()
+            return protocol.failed(PluginError("plugin.folderChanged", "the folder keeps changing"))
 
     result = cli.run(
         ctx.cli_path or "", ["sync", "--start", tresor.id, "--path", folder], mutating=True, env=ctx.env
@@ -492,7 +559,10 @@ def sync_move(args: argparse.Namespace, ctx: Context) -> protocol.Envelope:
        passes the policy and isn't, isn't inside and doesn't contain the
        current one;
     3. always `move-folder` confirmation; a rerun needs `--confirmed
-       --confirmed-path` naming the same folder (`plugin.folderChanged`);
+       --confirmed-path` naming the same folder (`plugin.folderChanged`) and
+       `--confirmed-id` naming the same directory (else a fresh
+       confirmation). The directory is checked again right before the start;
+       a change then is undone like a failed start (`plugin.folderChanged`);
     4. create the default folder if missing;
     5. `sync --stop`, remember the new folder, `sync --start` there.
 
@@ -516,7 +586,9 @@ def sync_move(args: argparse.Namespace, ctx: Context) -> protocol.Envelope:
     target = _move_target(sync, args, ctx.settings.sync_root)
     _check_not_current(target.path, old)
 
-    if not args.confirmed:
+    def ask() -> protocol.Envelope:
+        # Identity first, then the count: a change in between shows up later.
+        identity = folder_identity(target.path)
         count = _entry_count(target.path) if target.path.exists() else 0
         return protocol.needs_confirmation(
             MOVE_FOLDER,
@@ -524,16 +596,30 @@ def sync_move(args: argparse.Namespace, ctx: Context) -> protocol.Envelope:
             tresor_name=tresor.name,
             path=str(target.path),
             entry_count=count,
+            folder_id=identity,
         )
+
+    if not args.confirmed:
+        return ask()
     if not args.confirmed_path:
         return protocol.failed(PluginError("plugin.folderChanged", "--confirmed without --confirmed-path"))
     if not _same_folder(args.confirmed_path, target.path):
         return protocol.failed(PluginError("plugin.folderChanged", "the folder to use is not the confirmed one"))
+    # The same name is not enough (§3): the folder may have been replaced
+    # while the dialog was open. A changed folder gets a fresh confirmation.
+    if not _is_confirmed_folder(args, target.path):
+        return ask()
 
     created: list[Path] = []
     if target.used_default:
         _create_default(sync, target, created)
     new = str(target.path)
+    # What Tresorit must get: the confirmed directory, or the one just made
+    # where the user confirmed a folder that didn't exist yet.
+    expected = folder_identity(new) if created and args.confirmed_id == ABSENT else args.confirmed_id
+    if folder_identity(new) != expected:
+        locations.remove_created(created)
+        return ask()
 
     result = cli.run(ctx.cli_path or "", ["sync", "--stop", tresor.id], mutating=True, env=ctx.env)
     if result.indeterminate:
@@ -550,19 +636,28 @@ def sync_move(args: argparse.Namespace, ctx: Context) -> protocol.Envelope:
         locations.remove_created(created)
         return refusal or protocol.failed(error)
 
-    result = _start(ctx, tresor.id, new)
-    if result.indeterminate:
-        return _indeterminate(result, "sync --start")
-    if result.ok:
-        return protocol.done({"tresorId": tresor.id, "path": new, "previousPath": old, "usedDefault": target.used_default})
-
-    cause = f"sync --start: {_cli_code(result)}"
+    # Last look before Tresorit gets the folder. The old sync is already
+    # stopped, so a changed folder is undone like a failed start.
+    changed = folder_identity(new) != expected
+    if changed:
+        cause = "the folder changed before sync could start"
+    else:
+        result = _start(ctx, tresor.id, new)
+        if result.indeterminate:
+            return _indeterminate(result, "sync --start")
+        if result.ok:
+            return protocol.done(
+                {"tresorId": tresor.id, "path": new, "previousPath": old, "usedDefault": target.used_default}
+            )
+        cause = f"sync --start: {_cli_code(result)}"
     try:
         _remember(sync.account, tresor.id, old)
     except PluginError as error:
         return protocol.failed(PluginError("plugin.rollbackFailed", f"{cause}; restoring the saved folder: {error.detail}"))
     refusal = _rollback(ctx, sync, old, cause)
     locations.remove_created(created)
+    if changed:
+        return refusal or protocol.failed(PluginError("plugin.folderChanged", cause))
     return refusal or protocol.failed(_read_failure(result, "sync --start"))
 
 
@@ -614,6 +709,7 @@ def _configure_enable(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--path", default="")
     parser.add_argument("--confirmed", action="store_true")
     parser.add_argument("--confirmed-path", default="")
+    parser.add_argument("--confirmed-id", default="")
 
 
 def _configure_disable(parser: argparse.ArgumentParser) -> None:
@@ -627,12 +723,14 @@ def _configure_move(parser: argparse.ArgumentParser) -> None:
     where.add_argument("--default", action="store_true")
     parser.add_argument("--confirmed", action="store_true")
     parser.add_argument("--confirmed-path", default="")
+    parser.add_argument("--confirmed-id", default="")
 
 
 def _configure_forget(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--account-key", required=True)
     parser.add_argument("--confirmed", action="store_true")
     parser.add_argument("--confirmed-path", default="")
+    parser.add_argument("--confirmed-id", default="")
 
 
 def _register() -> None:

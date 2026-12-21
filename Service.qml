@@ -965,14 +965,18 @@ Item {
       // --confirmed-path when the confirmation names a folder, before the
       // `--`) and re-applies the optimistic state.
       _updateOptimistic("owner", action.id)
-      if (action.confirmed) {
-        // Asked again despite --confirmed: never loop on dialogs.
+      const confirmation = envelope.confirmation && typeof envelope.confirmation === "object"
+        ? envelope.confirmation : {}
+      // Asked again despite --confirmed. That is right once the folder
+      // changed while the dialog was open: the helper then describes another
+      // folder (a new folderId) and the user must see it. Anything else would
+      // loop on dialogs, so it fails.
+      if (action.confirmed
+          && (str(confirmation.folderId) === "" || str(confirmation.folderId) === str(action.confirmedFolderId))) {
         _actionFailed(action, unknownError("confirmation requested again"))
         return
       }
       if (pendingConfirmation !== null) cancelPending()
-      const confirmation = envelope.confirmation && typeof envelope.confirmation === "object"
-        ? envelope.confirmation : {}
       const pending = {}
       for (const k in confirmation) pending[k] = confirmation[k]
       pending.action = action.command
@@ -980,7 +984,8 @@ Item {
       pending.argv = action.argv.slice()
       // The folder the user is shown is the one the rerun pins (contracts
       // §3): the helper refuses with plugin.folderChanged if it differs.
-      const confirmedArgv = _confirmedArgv(action.options, action.tail, str(confirmation.path))
+      const confirmedArgv = _confirmedArgv(action.options, action.tail, str(confirmation.path),
+                                           str(confirmation.folderId))
       pending.confirmedArgv = confirmedArgv.slice()
       if (str(pending.tresorId) === "" && action.args && action.args.tresorId !== undefined)
         pending.tresorId = str(action.args.tresorId)
@@ -991,6 +996,7 @@ Item {
       const stored = {}
       for (const k in action) stored[k] = action[k]
       stored.confirmedArgv = confirmedArgv
+      stored.confirmedFolderId = str(confirmation.folderId)
       _confirmAction = stored
       pendingConfirmation = pending
     }
@@ -998,10 +1004,13 @@ Item {
 
   // ---- confirmations (contracts §3, §10) ---------------------------------
   // The rerun of a confirmed action: its options, `--confirmed`, then
-  // `--confirmed-path P` when `path` isn't empty, then the `-- <id>` tail.
-  function _confirmedArgv(options, tail, path) {
+  // `--confirmed-path P` when `path` isn't empty and `--confirmed-id I` when
+  // the helper named the folder's identity, then the `-- <id>` tail. The id
+  // pins the very directory the user was shown, not just its name.
+  function _confirmedArgv(options, tail, path, folderId) {
     const flags = ["--confirmed"]
     if (path !== "") flags.push("--confirmed-path", path)
+    if (folderId !== undefined && folderId !== "") flags.push("--confirmed-id", folderId)
     return (options || []).concat(flags, tail || [])
   }
 
@@ -1031,7 +1040,8 @@ Item {
       args: original.args,
       opt: original.opt,
       accountKey: original.accountKey,
-      confirmed: true
+      confirmed: true,
+      confirmedFolderId: original.confirmedFolderId
     }
     pendingConfirmation = null
     _confirmAction = null

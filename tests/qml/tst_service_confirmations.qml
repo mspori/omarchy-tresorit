@@ -354,6 +354,88 @@ TestCase {
     })
   }
 
+  // ---- --confirmed-id: the confirmed folder is one directory ---------------
+
+  // The helper names the directory it described (folderId); the rerun hands
+  // it back, so a folder replaced under the same name is not accepted.
+  function test_confirmed_id_is_sent_back(done) {
+    writeEnvelope("confirm-id.json", { kind: "merge-folder", tresorId: "Photos", tresorName: "Photos",
+                                       path: "/home/u/Full", entryCount: 2, folderId: "59:101:7" },
+                  done, function (env) {
+      var log = newLog()
+      var cmd = fake(log, { status: "idle.json" })
+      cmd.push("--map", "sync-enable=" + env)
+      makeService({ helperCommand: cmd })
+      waitFor(loaded, done, function () {
+        service.enableSync("Photos")
+        waitFor(function () { return pending() && idle() }, done, function () {
+          Assert.deepEqual(service.pendingConfirmation.confirmedArgv,
+                           ["sync-enable", "--account-key", key, "--confirmed",
+                            "--confirmed-path", "/home/u/Full", "--confirmed-id", "59:101:7", "--", "Photos"])
+          done()
+        })
+      })
+    })
+  }
+
+  // The folder changed while the dialog was open: the confirmed rerun is
+  // answered with a confirmation for another directory. The user is asked
+  // again, and the next rerun pins the new one.
+  function test_changed_folder_asks_again(done) {
+    writeEnvelope("confirm-first.json", { kind: "merge-folder", tresorId: "Photos", tresorName: "Photos",
+                                          path: "/home/u/Full", entryCount: 2, folderId: "59:101:7" },
+                  done, function (first) {
+      writeEnvelope("confirm-second.json", { kind: "merge-folder", tresorId: "Photos", tresorName: "Photos",
+                                             path: "/home/u/Full", entryCount: 8, folderId: "59:202:9" },
+                    done, function (second) {
+        var log = newLog()
+        var cmd = fake(log, { status: "idle.json" })
+        cmd.push("--map", "sync-enable=" + first)
+        makeService({ helperCommand: cmd })
+        waitFor(loaded, done, function () {
+          service.enableSync("Photos")
+          waitFor(function () { return pending() && idle() }, done, function () {
+            var again = fake(log, { status: "idle.json" })
+            again.push("--map", "sync-enable=" + second)
+            service.helperCommand = again
+            Assert.equal(service.confirmPending(), true)
+            waitFor(function () { return pending() && idle() }, done, function () {
+              Assert.equal(service.lastError, null, "asked again, not failed")
+              Assert.equal(service.pendingConfirmation.entryCount, 8)
+              Assert.equal(service.pendingConfirmation.folderId, "59:202:9")
+              Assert.deepEqual(service.pendingConfirmation.confirmedArgv,
+                               ["sync-enable", "--account-key", key, "--confirmed",
+                                "--confirmed-path", "/home/u/Full", "--confirmed-id", "59:202:9", "--", "Photos"])
+              done()
+            })
+          })
+        })
+      })
+    })
+  }
+
+  // The same directory asked about twice would loop on dialogs: it fails.
+  function test_same_folder_asked_again_fails(done) {
+    writeEnvelope("confirm-same.json", { kind: "merge-folder", tresorId: "Photos", tresorName: "Photos",
+                                         path: "/home/u/Full", entryCount: 2, folderId: "59:101:7" },
+                  done, function (env) {
+      var log = newLog()
+      var cmd = fake(log, { status: "idle.json" })
+      cmd.push("--map", "sync-enable=" + env)
+      makeService({ helperCommand: cmd })
+      waitFor(loaded, done, function () {
+        service.enableSync("Photos")
+        waitFor(function () { return pending() && idle() }, done, function () {
+          Assert.equal(service.confirmPending(), true)
+          waitFor(function () { return idle() && service.lastError !== null }, done, function () {
+            Assert.equal(service.pendingConfirmation, null)
+            done()
+          })
+        })
+      })
+    })
+  }
+
   function test_confirmed_path_kept_verbatim(done) {
     // Odd folder names (spaces, a leading "-", "--") stay one argument
     // before the "--"; the id stays last.

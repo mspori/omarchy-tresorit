@@ -85,6 +85,7 @@ def needs_confirmation(
     tresor_name: str = "",
     path: str = "",
     entry_count: int = 0,
+    folder_id: str = "",
 ) -> Envelope:
     confirmation = {
         "kind": kind,
@@ -92,6 +93,7 @@ def needs_confirmation(
         "tresorName": tresor_name,
         "path": path,
         "entryCount": entry_count,
+        "folderId": folder_id,
     }
     return _envelope(RESULT_NEEDS_CONFIRMATION, confirmation=confirmation), EXIT_NEEDS_CONFIRMATION
 

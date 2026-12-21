@@ -40,7 +40,7 @@ class Case(unittest.TestCase):
         self.fake = FakeCli(self.tmp.name, self.scenario)
         self.folders = self.fake.materialize_sync_paths()
         self.state_path = (
-            Path(self.fake.env["XDG_STATE_HOME"]) / "omarchy" / "mspori.tresorit" / state.STATE_NAME
+            Path(self.fake.env["XDG_STATE_HOME"]) / "omarchy" / state.PLUGIN_ID / state.STATE_NAME
         )
 
     def run_helper(self, *argv: str) -> tuple[dict[str, Any], int, str]:

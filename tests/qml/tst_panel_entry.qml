@@ -193,7 +193,7 @@ TestCase {
     var p = make(log)
     var h = p.ipcHandler
     Assert.ok(h, "IPC handler")
-    Assert.equal(h.target, "mspori.tresorit")
+    Assert.equal(h.target, "io.github.mspori.tresorit")
     function idle() { return p.service.hasSnapshot && !p.service.refreshing && !p.service.busy }
     waitFor(idle, done, function() {
       h.open()

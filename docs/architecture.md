@@ -1,6 +1,6 @@
 # Architecture — Tresorit plugin v2
 
-This document describes how v2 of `mspori.tresorit` fits together: the files,
+This document describes how v2 of `io.github.mspori.tresorit` fits together: the files,
 the helper's command line and JSON, the persisted state, the QML service
 surface, the panel, translations and the external commands the plugin runs.
 
@@ -377,7 +377,7 @@ v1's `fileHistoryLimit` is dropped and ignored if present.
 
 ## 8. State file v3
 
-`${XDG_STATE_HOME:-~/.local/state}/omarchy/mspori.tresorit/state.json`, dir
+`${XDG_STATE_HOME:-~/.local/state}/omarchy/io.github.mspori.tresorit/state.json`, dir
 0700, file 0600, atomic write + `fcntl` lock (`state.lock`).
 
 ```json
@@ -396,10 +396,18 @@ list) and comparing ids the same way (casefolded), and drops every account's
 history but the signed-in one's. A successful `logout` or `unlink` clears
 the account's history. v1's `completedFiles` is not migrated: the history starts
 empty.
-Migration: read v1/v2 `sync-paths.json` (also from the legacy plugin id dir
-`michaelspori.tresorit`), keep `syncPaths`, drop `activeFiles`/`completedFiles`,
-write v3, then rename the old `sync-paths.json` to
-`sync-paths.json.migrated-<UTC stamp>` (kept as a backup) and delete its `.lock`.
+Takeover from earlier plugin ids: the id was `mspori.tresorit` before 2.0.0 and
+`michaelspori.tresorit` before that. While the folder has no `state.json`, the
+store reads, under its lock and in this order: `mspori.tresorit/state.json` (v3,
+through the normal checks), `mspori.tresorit/sync-paths.json` and
+`michaelspori.tresorit/sync-paths.json` (v1/v2: keep `syncPaths`, drop
+`activeFiles`/`completedFiles`). The first one wins; later ones add what is
+missing. Symlinks are refused. A corrupt or unreadable file is skipped and
+reported in `StateStore.warnings`, as are conflicting paths; nothing shows
+these in the panel. Then `state.json` is written, even when empty, so this
+happens once. The old folders are never written to, and their
+`sync-paths.json.migrated-*` backups stay there and are not imported.
+
 `tresorCache.rows` items are `{"id", "name", "rawName", "syncPath"}` (a subset of
 the §4 tresor rows). `tresorCache` lets `activity` map transfers to tresors
 without the slow `tresors` call.
@@ -409,6 +417,9 @@ keyed by account, so it is private to the user. Several helper processes can
 run at once (for example a terminal login next to the panel, or a second
 shell instance), so writes are serialised by the lock and
 replace the file atomically; a crash never leaves a half-written file.
+
+*Why the old folders stay untouched:* version 1 may still be installed and use
+them, and they are the user's backup.
 
 *Why per-account:* remembered folders belong to one account. Signing in with
 another account must never reuse or overwrite them.
@@ -573,7 +584,7 @@ used keys and catalog keys match.
 | Show in file manager | `uwsm-app -- folio <path>` |
 | Terminal login | `uwsm-app -- xdg-terminal-exec --app-id=org.omarchy.terminal "--title=Tresorit Login" --hold -- python3 -I -B <plugin>/helper.py login --method <m>` |
 | Custom folder picker | `zenity --file-selection --directory --title=… --filename=<start>/` |
-| Notification | `omarchy-notification-send -g <glyph> [-u critical] <headline> [description] [--exec omarchy-shell mspori.tresorit open]` |
+| Notification | `omarchy-notification-send -g <glyph> [-u critical] <headline> [description] [--exec omarchy-shell io.github.mspori.tresorit open]` |
 | Tresorit app | `uwsm-app -- <appPath>` |
 
 All commands are started as argument lists, never through a shell; quotes in

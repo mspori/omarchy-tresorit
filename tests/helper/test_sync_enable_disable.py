@@ -44,7 +44,7 @@ class SyncCase(unittest.TestCase):
         self.fake.clear_calls()
         self.home = Path(self.fake.env["HOME"])
         self.root = self.home / "Tresorit"
-        self.state_dir = Path(self.fake.env["XDG_STATE_HOME"]) / "omarchy" / "mspori.tresorit"
+        self.state_dir = Path(self.fake.env["XDG_STATE_HOME"]) / "omarchy" / state.PLUGIN_ID
 
     # running
 

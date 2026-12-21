@@ -4,6 +4,26 @@
 
 A full rewrite of the plugin. It was tested on a real account before release.
 
+### Moving from version 1
+
+The plugin has a new id, `io.github.mspori.tresorit`. The old one was
+`mspori.tresorit`. Remove version 1 and add the plugin again:
+
+```bash
+omarchy plugin remove mspori.tresorit
+omarchy plugin add https://github.com/mspori/omarchy-tresorit.git --enable
+```
+
+Your remembered folders are taken over automatically. Settings are not. If the
+icon is missing from the bar or the old entry is still there, run:
+
+```bash
+omarchy bar put io.github.mspori.tresorit --section right
+omarchy plugin disable mspori.tresorit
+```
+
+Scripts that call `omarchy-shell mspori.tresorit` need the new id.
+
 ### New
 
 - A new panel with two tabs. Tresors lists every tresor with a switch.
@@ -22,15 +42,15 @@ A full rewrite of the plugin. It was tested on a real account before release.
   row.
 - A pixel version of the Tresorit logo in the bar, with marks for syncing,
   paused, signed out and problems.
-- More commands for scripts through `omarchy-shell mspori.tresorit`.
+- More commands for scripts through `omarchy-shell io.github.mspori.tresorit`.
 
 ### Changed
 
 - Recent files are listed by when they synced, not by their file date.
 - The settings are now the refresh interval, the sync folder, notifications
   and the number of recent files. `fileHistoryLimit` is gone.
-- Remembered folders are kept in `state.json`. The v1 file `sync-paths.json`
-  is read once and kept as a backup next to it.
+- Remembered folders are kept in `state.json` in a folder named after the new
+  id. The old id's folder is read once and left as it is.
 - The keys changed. `S`, `L` and Delete no longer do anything. See the README.
 - The tresor that Tresorit names "Root Tresor" is left out of the list while
   it is not synced, because Tresorit refuses to sync it.

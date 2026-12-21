@@ -146,7 +146,7 @@ class StatusCase(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.fake = FakeCli(self.tmp.name, self.scenario)
-        self.state_dir = Path(self.fake.env["XDG_STATE_HOME"]) / "omarchy" / "mspori.tresorit"
+        self.state_dir = Path(self.fake.env["XDG_STATE_HOME"]) / "omarchy" / state.PLUGIN_ID
 
     def run_status(self, *options: str, env: dict[str, str] | None = None) -> tuple[dict[str, Any], int]:
         proc = subprocess.run(

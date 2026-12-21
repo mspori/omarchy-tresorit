@@ -29,8 +29,14 @@ This project is not affiliated with or endorsed by Tresorit.
 - [Tresorit for Linux](https://tresorit.com/download/linux) with its
   `tresorit-cli`. The plugin looks for it in `PATH` and in Tresorit's default
   install folder, `~/.local/share/tresorit/tresorit-cli`.
-- Python 3, Zenity, `xdg-open`, `uwsm-app` and `xdg-terminal-exec`. Omarchy
-  includes all of them.
+- These programs, all included in Omarchy:
+  - Python 3 runs the plugin's helper.
+  - Zenity shows the folder chooser.
+  - `xdg-open` opens folders, files and the download page.
+  - `folio`, the file manager, shows a file in its folder.
+  - `xdg-terminal-exec` opens the terminal for signing in.
+  - `uwsm-app` starts these programs.
+  - `omarchy-notification-send` shows the desktop notifications.
 
 Tresorit describes its command line in the
 [Linux CLI guide](https://support.tresorit.com/hc/en-us/articles/360009330614-Using-Tresorit-CLI-for-Linux).
@@ -49,11 +55,45 @@ code. Review the code before you enable it.
 Update or remove it later with:
 
 ```bash
-omarchy plugin update mspori.tresorit
-omarchy plugin remove mspori.tresorit
+omarchy plugin update io.github.mspori.tresorit
+omarchy plugin remove io.github.mspori.tresorit
 ```
 
 After an update, run `omarchy restart shell` so the shell loads the new code.
+
+Removing the plugin keeps its state folder, so your remembered folders are
+still there if you add it again. To delete it too:
+
+```bash
+rm -r "${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/io.github.mspori.tresorit"
+```
+
+If you used version 1, also delete the folder `mspori.tresorit` next to it.
+Otherwise the plugin reads your old folders from there again.
+
+### Moving from version 1
+
+Version 2 has a new plugin id, `io.github.mspori.tresorit`. Version 1 was
+`mspori.tresorit`. Don't update version 1. Remove it and add the new one:
+
+```bash
+omarchy plugin remove mspori.tresorit
+omarchy plugin add https://github.com/mspori/omarchy-tresorit.git --enable
+```
+
+- The folders version 1 remembered for your tresors are taken over
+  automatically. Tresorit keeps syncing in the meantime.
+- Settings are not taken over. Set them again in **Setup › Plugins**.
+- If you ran `omarchy plugin update` on version 1 first, the plugin's folder
+  keeps its old name and later updates fail. Run the two commands above to
+  remove it and add it again.
+- The bar stores its widgets by plugin id. If the icon is missing or an entry
+  for the old plugin is left, run:
+
+  ```bash
+  omarchy bar put io.github.mspori.tresorit --section right
+  omarchy plugin disable mspori.tresorit
+  ```
 
 ## Usage
 
@@ -108,13 +148,13 @@ selected row.
 The plugin answers these calls:
 
 ```bash
-omarchy-shell mspori.tresorit toggle        # also: open, close
-omarchy-shell mspori.tresorit refresh
-omarchy-shell mspori.tresorit status        # one line of text
-omarchy-shell mspori.tresorit statusJson    # the full state as JSON
-omarchy-shell mspori.tresorit pause         # also: resume
-omarchy-shell mspori.tresorit startSync <tresor id>
-omarchy-shell mspori.tresorit stopSync <tresor id>
+omarchy-shell io.github.mspori.tresorit toggle        # also: open, close
+omarchy-shell io.github.mspori.tresorit refresh
+omarchy-shell io.github.mspori.tresorit status        # one line of text
+omarchy-shell io.github.mspori.tresorit statusJson    # the full state as JSON
+omarchy-shell io.github.mspori.tresorit pause         # also: resume
+omarchy-shell io.github.mspori.tresorit startSync <tresor id>
+omarchy-shell io.github.mspori.tresorit stopSync <tresor id>
 ```
 
 `statusJson` lists the tresors with their ids.
@@ -183,7 +223,7 @@ them.
 The plugin keeps its own data in one file:
 
 ```text
-${XDG_STATE_HOME:-~/.local/state}/omarchy/mspori.tresorit/state.json
+${XDG_STATE_HOME:-~/.local/state}/omarchy/io.github.mspori.tresorit/state.json
 ```
 
 The folder is private to your user (mode `0700`), and so is the file
@@ -199,9 +239,9 @@ history of a tresor is removed when the tresor stops syncing. All of an
 account's history is removed when you sign out, unlink the device or sign in
 with another account.
 
-If you used version 1, its file `sync-paths.json` is read once. It stays next
-to the new file under the name `sync-paths.json.migrated-<date>` as a backup.
-You can delete it.
+If you used the plugin under its old id, its data is read once, from the folder
+`mspori.tresorit` next to the new one. That folder is not changed. You can
+delete it once the new plugin shows your folders.
 
 Output from `tresorit-cli` can contain email addresses, tresor names and local
 paths. Remove them before you paste it into a bug report.
@@ -213,8 +253,8 @@ paths. Remove them before you paste it into a bug report.
   installed somewhere else, add its folder to `PATH` or set `TRESORIT_CLI` to
   the full path of `tresorit-cli` before the shell starts.
 - **The plugin is missing from the bar:** run `omarchy plugin list`, enable
-  it with `omarchy plugin enable mspori.tresorit --section right`, then run
-  `omarchy restart shell`.
+  it with `omarchy plugin enable io.github.mspori.tresorit --section right`,
+  then run `omarchy restart shell`.
 - **The panel looks the same after an update:** run `omarchy restart shell`.
 - **"Tresorit is paused":** turn on the switch in the header.
 - **"Can't reach Tresorit":** choose Start Tresorit or Try again in the panel.
@@ -230,6 +270,8 @@ describes how the plugin is built.
 ## License
 
 [MIT](LICENSE)
+
+The pixel logo is an unofficial homage to the Tresorit mark.
 
 Tresorit is a trademark of Tresorit. All other trademarks belong to their
 respective owners.

@@ -369,7 +369,7 @@ Item {
   }
 
   function _pickerFailed(tresorId, detail) {
-    console.warn("mspori.tresorit: folder chooser failed: " + detail)
+    console.warn("Tresorit: folder chooser failed: " + detail)
     localNotice = { messageKey: "tresor.pickerFailed", message: "Couldn't open the folder chooser", urgent: true }
     pickerFinished(tresorId)
   }

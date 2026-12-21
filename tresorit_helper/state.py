@@ -1,6 +1,6 @@
 """The plugin's private state file (contracts §8).
 
-``${XDG_STATE_HOME:-~/.local/state}/omarchy/mspori.tresorit/state.json``::
+``${XDG_STATE_HOME:-~/.local/state}/omarchy/io.github.mspori.tresorit/state.json``::
 
     {"version": 3,
      "accounts": {"<accountKey>": {
@@ -22,15 +22,22 @@ Every access goes through :class:`StateStore`, which holds an ``fcntl`` lock on
         store.set_sync_path(account, tresor_id, "/home/u/Tresorit/Documents")
         store.save()
 
-Old v1/v2 ``sync-paths.json`` files (this plugin's dir and the legacy
-``michaelspori.tresorit`` dir) are imported on every open that finds one: each
-tresor-to-path entry missing from v3 is merged in; an entry v3 already has with
-another path keeps the v3 value and is reported in ``StateStore.warnings``. An
-exclusive open then saves v3 and, only after that save succeeded, retires each
-imported file by renaming it to a unique ``sync-paths.json.migrated-<stamp>``
-(never deleting it) and deleting its ``sync-paths.lock``. A corrupt,
-future-version or wrong-shape ``state.json`` counts as missing for this (it is
-kept as ``state.json.corrupt-<stamp>`` when v3 is written).
+The plugin's id was ``mspori.tresorit`` before 2.0.0, and
+``michaelspori.tresorit`` before that. When this id's folder has no
+``state.json``, the state is taken over once from their folders
+(:func:`old_sources`): the old id's v3 ``state.json``, then the v1/v2
+``sync-paths.json`` files. The first source wins; a later one only adds what is
+missing, and another path for the same tresor is reported in
+``StateStore.warnings``. A source that is corrupt, of an unknown version, a
+symlink or unreadable is skipped and reported there too. An exclusive open then
+writes ``state.json``, even an empty one, which is what makes this happen once.
+The old folders are only ever read: v1 may still be installed, and they are the
+user's backup (also their ``sync-paths.json.migrated-*`` files, which are not
+imported because their entries are in the files above).
+
+A corrupt, future-version or wrong-shape ``state.json`` under this id counts as
+empty and is kept as ``state.json.corrupt-<stamp>`` when v3 is written. It does
+not bring the old state back: that one may be long out of date.
 
 Only one store may be open per thread at a time (nesting raises
 ``RuntimeError``); close a shared store before opening an exclusive one.
@@ -52,14 +59,14 @@ from pathlib import Path
 from types import TracebackType
 from typing import Any, Callable
 
-PLUGIN_ID = "mspori.tresorit"
+PLUGIN_ID = "io.github.mspori.tresorit"
+# Earlier ids of this plugin, newest first (see old_sources).
+OLD_PLUGIN_ID = "mspori.tresorit"
 LEGACY_PLUGIN_ID = "michaelspori.tresorit"
 STATE_VERSION = 3
 STATE_NAME = "state.json"
 LOCK_NAME = "state.lock"
 OLD_STATE_NAME = "sync-paths.json"
-OLD_LOCK_NAME = "sync-paths.lock"
-MIGRATED_SUFFIX = ".migrated"
 LOCK_TIMEOUT_SECONDS = 5.0
 LOCK_RETRY_SECONDS = 0.05
 STALE_TEMP_SECONDS = 60
@@ -71,6 +78,10 @@ WATCHED_FILES_CAP = 200
 DIRECTIONS = ("upload", "download", "")
 # Seconds since the epoch: 0 < ts < year 10000.
 _MAX_TS = 253_402_300_799
+
+# Codes in StateStore.warnings.
+PATH_CONFLICT = "state.syncPathConflict"
+OLD_UNREADABLE = "state.oldStateUnreadable"
 
 UNAVAILABLE = "plugin.stateUnavailable"
 WRITE_FAILED = "plugin.stateWriteFailed"
@@ -307,18 +318,20 @@ def serialize(state: dict[str, Any]) -> str:
 
 
 class Unsafe(Exception):
-    """The path is a symlink or not a regular file."""
+    """The path is a symlink or not a regular file, or its content is unusable."""
 
 
-def read_regular_file(path: Path) -> str | None:
+def read_regular_file(path: Path, dir_fd: int | None = None) -> str | None:
     """The file's text, None when it doesn't exist; refuses symlinks.
+
+    With ``dir_fd``, ``path`` is relative to that open folder.
 
     Raises :class:`Unsafe` for a symlink or non-regular file and ``OSError``
     for other read errors. Undecodable bytes become U+FFFD so they surface as
     corrupt JSON rather than an exception.
     """
     try:
-        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=dir_fd)
     except FileNotFoundError:
         return None
     except OSError as error:
@@ -369,22 +382,27 @@ def fsync_dir(directory: Path) -> None:
 def merge_old_state(
     target: dict[str, Any], old: dict[str, Any], source: Path
 ) -> list[dict[str, str]]:
-    """Merge v3-shaped ``old`` syncPaths into ``target``; v3 wins conflicts.
+    """Merge v3-shaped ``old`` into ``target``, which wins conflicts.
 
-    Returns one warning per entry whose path differs from the kept one.
+    An account ``target`` doesn't have is taken whole; for one it has, only
+    missing ``syncPaths`` are added. Returns one warning per entry whose path
+    differs from the kept one.
     """
     warnings: list[dict[str, str]] = []
     accounts = target["accounts"]
     for key, bucket in old["accounts"].items():
+        if key not in accounts:
+            accounts[key] = bucket
+            continue
         for tresor_id, path in bucket.get("syncPaths", {}).items():
-            paths = accounts.setdefault(key, {}).setdefault("syncPaths", {})
+            paths = accounts[key].setdefault("syncPaths", {})
             kept = paths.get(tresor_id)
             if kept is None:
                 paths[tresor_id] = path
             elif kept != path:
                 warnings.append(
                     {
-                        "code": "state.syncPathConflict",
+                        "code": PATH_CONFLICT,
                         "accountKey": key,
                         "tresorId": tresor_id,
                         "keptPath": kept,
@@ -393,36 +411,6 @@ def merge_old_state(
                     }
                 )
     return warnings
-
-
-def retire_old_file(source: Path) -> Path | None:
-    """Rename ``source`` to a unique ``<name>.migrated-<stamp>[-n]``; delete its lock.
-
-    ``os.link`` refuses an existing name, so no earlier backup is ever
-    overwritten. Returns the new path, or None when it couldn't be renamed
-    (the file then stays and is imported again next time, which is harmless).
-    """
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    base = f"{source.name}{MIGRATED_SUFFIX}-{stamp}"
-    counter = 0
-    while True:
-        target = source.with_name(base if counter == 0 else f"{base}-{counter}")
-        try:
-            os.link(source, target, follow_symlinks=False)
-            break
-        except FileExistsError:
-            counter += 1
-        except OSError:
-            return None
-    try:
-        os.unlink(source)
-    except OSError:
-        pass  # both names point at the same data; nothing is lost
-    try:
-        (source.parent / OLD_LOCK_NAME).unlink(missing_ok=True)
-    except OSError:
-        pass
-    return target
 
 
 def corrupt_name(path: Path) -> Path:
@@ -435,8 +423,14 @@ def corrupt_name(path: Path) -> Path:
     return candidate
 
 
-def legacy_dir() -> Path:
-    return state_root() / LEGACY_PLUGIN_ID
+def old_sources() -> list[Path]:
+    """Where earlier ids kept their state, the one that wins first."""
+    root = state_root()
+    return [
+        root / OLD_PLUGIN_ID / STATE_NAME,
+        root / OLD_PLUGIN_ID / OLD_STATE_NAME,
+        root / LEGACY_PLUGIN_ID / OLD_STATE_NAME,
+    ]
 
 
 def parse_json(text: str) -> object:
@@ -448,15 +442,30 @@ def parse_json(text: str) -> object:
         return None
 
 
-def read_old_state(path: Path) -> dict[str, Any] | None:
-    """A v1/v2 file migrated to v3, or None (missing, symlink, unknown, broken)."""
+def read_old_state(source: Path) -> dict[str, Any] | None:
+    """An old id's file as a v3 state, or None when it doesn't exist.
+
+    Only reads. Neither the file nor its folder may be a symlink. Raises
+    ``OSError``, or :class:`Unsafe` for anything else that can't be used.
+    """
     try:
-        text = read_regular_file(path)
-    except (Unsafe, OSError):
+        folder = os.open(source.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except FileNotFoundError:
         return None
+    try:
+        text = read_regular_file(Path(source.name), dir_fd=folder)
+    finally:
+        os.close(folder)
     if text is None:
         return None
-    return migrate_old(parse_json(text))
+    data = parse_json(text)
+    if source.name == STATE_NAME:
+        old = normalize_v3(data) if is_v3(data) else None
+    else:
+        old = migrate_old(data)
+    if old is None:
+        raise Unsafe(f"{source} is corrupt or of an unknown version")
+    return old
 
 
 def refuse_symlinked_dir(directory: Path) -> None:
@@ -508,9 +517,9 @@ class StateStore:
     """Locked access to the state file. Use as a context manager.
 
     ``shared=True`` takes a shared lock for readers that never write (e.g.
-    ``activity``): several can read at once, and :meth:`save` refuses. A
-    pending migration is then applied in memory only; the next exclusive
-    user writes it.
+    ``activity``): several can read at once, and :meth:`save` refuses. State
+    of an earlier plugin id is then taken over in memory only; the next
+    exclusive user writes it.
 
     One store at a time per thread: opening a second store while one is open
     raises ``RuntimeError`` (each store has its own lock descriptor, so
@@ -526,8 +535,8 @@ class StateStore:
         # What the file on disk amounts to; missing or corrupt counts as empty.
         self._saved_text = serialize(self._state)
         self._corrupt = False  # state.json exists but isn't valid v3: keep a copy
-        # Old-file entries that lost to a different v3 path (see merge_old_state);
-        # after retirement each also names the backup it now lives in.
+        # What the takeover from an earlier id left out: PATH_CONFLICT (see
+        # merge_old_state) or OLD_UNREADABLE, each with its "source" file.
         self.warnings: list[dict[str, str]] = []
 
     # context management
@@ -610,63 +619,39 @@ class StateStore:
         except OSError as error:
             raise StateUnavailable(UNAVAILABLE, "cannot read the state file", error) from error
 
-        on_disk = False
-        if text is not None:
-            data = parse_json(text)
-            if is_v3(data):
-                self._state = normalize_v3(data)
-                # A file that only differed by junk we dropped still counts as
-                # unchanged until something real changes.
-                self._saved_text = serialize(self._state)
-                on_disk = True
-            else:
-                # Corrupt JSON, a future version or a wrong shape: start
-                # empty, as if missing, and keep the file aside before
-                # anything overwrites it.
-                self._corrupt = True
-        self._import_old_files(write=not on_disk)
+        if text is None:
+            self._take_over_old_state()
+            return
+        data = parse_json(text)
+        if is_v3(data):
+            self._state = normalize_v3(data)
+            # A file that only differed by junk we dropped still counts as
+            # unchanged until something real changes.
+            self._saved_text = serialize(self._state)
+        else:
+            # Corrupt JSON, a future version or a wrong shape: start empty and
+            # keep the file aside before anything overwrites it.
+            self._corrupt = True
 
-    def _import_old_files(self, write: bool) -> None:
-        """Merge every v1/v2 file into v3; when exclusive, save then retire.
+    def _take_over_old_state(self) -> None:
+        """Start from what earlier plugin ids stored (see the module's docstring).
 
-        A valid v3 is never taken as proof that an old file's paths are in
-        it: an old file is only retired after a successful save of a v3 that
-        holds each of its entries (or the v3 value that beat it, reported in
-        ``warnings``). Broken, unknown or symlinked old files are left alone.
+        Runs under the lock and only while there is no ``state.json``, so of
+        two helpers starting at once the second finds the first one's file.
         """
-        imported: list[Path] = []
-        for source in self._old_files():
-            old = read_old_state(source)
-            if old is None:
+        found = False
+        for source in old_sources():
+            try:
+                old = read_old_state(source)
+            except (Unsafe, OSError) as error:
+                found = True
+                self.warnings.append({"code": OLD_UNREADABLE, "source": str(source), "detail": str(error)})
                 continue
-            self.warnings.extend(merge_old_state(self._state, old, source))
-            imported.append(source)
-        if not imported or self.shared:
-            return  # shared readers see the merge in memory only
-        # Write even if nothing changed when there's no valid v3 on disk yet:
-        # the old file must not go before its entries exist in state.json.
-        self._save(force=write)  # raises before anything old is touched
-        for source in imported:
-            retired = retire_old_file(source)
-            if retired is not None:
-                for warning in self.warnings:
-                    if warning["source"] == str(source):
-                        warning["source"] = str(retired)
-
-    @staticmethod
-    def _old_files() -> list[Path]:
-        """Existing ``sync-paths.json`` files, this plugin's dir first.
-
-        A symlinked legacy dir is skipped (never read from or renamed in).
-        """
-        found = []
-        for directory in (state_dir(), legacy_dir()):
-            if directory != state_dir() and os.path.islink(directory):
-                continue
-            candidate = directory / OLD_STATE_NAME
-            if os.path.lexists(candidate):
-                found.append(candidate)
-        return found
+            if old is not None:
+                found = True
+                self.warnings.extend(merge_old_state(self._state, old, source))
+        if found and not self.shared:
+            self._save(force=True)  # even when empty: this happens only once
 
     # accounts
 

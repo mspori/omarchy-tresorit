@@ -9,20 +9,11 @@
                          "savedAt": "2026-12-19T10:00:00Z"},
          "syncedFiles": [{"tresorId", "path", "direction", "syncedTs"}],
          "watchedFiles": {"seenTs": 1766150000,
-                          "files": [{"tresorId", "fileName", "direction"}]},
-         "unsyncable": {"<tresorId>": 1766150000}}}}
+                          "files": [{"tresorId", "fileName", "direction"}]}}}}
 
 ``syncedFiles`` and ``watchedFiles`` hold file names (T58, see
 ``tresorit_helper/synced.py``): both are capped, and only the signed-in
 account's are ever kept (:meth:`StateStore.keep_recent_only_for`).
-
-``unsyncable`` (T63) maps the ids of tresors Tresorit refused to sync on this
-device (``CLICantSyncTresor``) to when that happened (unix time). The
-snapshot hides them. A mark expires after ``UNSYNCABLE_MAX_AGE_SECONDS``, so
-a Tresorit update that lifts the limit gets a new try; at most
-``UNSYNCABLE_CAP`` are kept (the newest win); a mark dated in the future
-(beyond a small slack) is dropped. Only the signed-in account
-keeps its marks (:meth:`StateStore.keep_unsyncable_only_for`).
 
 Every access goes through :class:`StateStore`, which holds an ``fcntl`` lock on
 ``state.lock`` for its whole lifetime::
@@ -78,12 +69,6 @@ CACHE_ROW_KEYS = ("id", "name", "rawName", "syncPath")
 SYNCED_FILES_CAP = 50
 WATCHED_FILES_CAP = 200
 DIRECTIONS = ("upload", "download", "")
-# Tresors Tresorit refused to sync on this device (T63).
-UNSYNCABLE_CAP = 50
-UNSYNCABLE_MAX_AGE_SECONDS = 30 * 24 * 3600
-# A mark dated further ahead than this (a clock that was wrong, a hand-edited
-# file) would never expire, so it is dropped.
-UNSYNCABLE_FUTURE_SLACK_SECONDS = 3600
 # Seconds since the epoch: 0 < ts < year 10000.
 _MAX_TS = 253_402_300_799
 
@@ -252,19 +237,6 @@ def clean_watched_files(raw: object) -> dict[str, Any] | None:
     return {"seenTs": seen_ts, "files": files} if files else None
 
 
-def clean_unsyncable(raw: object) -> dict[str, int]:
-    """Valid ``{tresorId: markedTs}`` entries, the newest UNSYNCABLE_CAP of them."""
-    if not isinstance(raw, dict):
-        return {}
-    entries = [
-        (identifier, ts)
-        for identifier, ts in ((key, _clean_ts(value)) for key, value in raw.items())
-        if isinstance(identifier, str) and identifier and "\0" not in identifier and ts is not None
-    ]
-    entries.sort(key=lambda entry: entry[1], reverse=True)  # stable: ties keep order
-    return dict(entries[:UNSYNCABLE_CAP])
-
-
 def clean_account(raw: object) -> dict[str, Any] | None:
     """A normalised account bucket, or None when it holds nothing."""
     if not isinstance(raw, dict):
@@ -282,9 +254,6 @@ def clean_account(raw: object) -> dict[str, Any] | None:
     watched = clean_watched_files(raw.get("watchedFiles"))
     if watched is not None:
         bucket["watchedFiles"] = watched
-    unsyncable = clean_unsyncable(raw.get("unsyncable"))
-    if unsyncable:
-        bucket["unsyncable"] = unsyncable
     return bucket or None
 
 
@@ -850,62 +819,6 @@ class StateStore:
             bucket = accounts[key]
             bucket.pop("syncedFiles", None)
             bucket.pop("watchedFiles", None)
-            if not bucket:
-                accounts.pop(key)
-
-    # tresors Tresorit can't sync on this device (T63)
-
-    def unsyncable(self, account: str, now: float | None = None) -> dict[str, int]:
-        """Marked tresor ids and when they were marked (a copy).
-
-        Left out: expired marks and marks dated more than
-        UNSYNCABLE_FUTURE_SLACK_SECONDS ahead of `now`, which would never expire.
-        """
-        marks = clean_unsyncable(self._bucket(account).get("unsyncable"))
-        current = time.time() if now is None else now
-        oldest = current - UNSYNCABLE_MAX_AGE_SECONDS
-        newest = current + UNSYNCABLE_FUTURE_SLACK_SECONDS
-        return {key: ts for key, ts in marks.items() if oldest < ts <= newest}
-
-    def _set_unsyncable(self, account: str, marks: dict[str, int]) -> None:
-        clean = clean_unsyncable(marks)
-        bucket = self._bucket(account, create=bool(clean))
-        if clean:
-            bucket["unsyncable"] = clean
-        else:
-            bucket.pop("unsyncable", None)
-        self._prune(account)
-
-    def mark_unsyncable(self, account: str, tresor_id: str, now: float | None = None) -> None:
-        """Remember that Tresorit refused to sync `tresor_id` (newest marks win the cap)."""
-        if not isinstance(tresor_id, str) or not tresor_id or "\0" in tresor_id:
-            raise ValueError("tresor id must be a non-empty string")
-        ts = int(time.time() if now is None else now)
-        marks = self.unsyncable(account, now=ts)
-        marks.pop(tresor_id, None)
-        self._set_unsyncable(account, {tresor_id: ts, **marks})
-
-    def keep_unsyncable(self, account: str, keep: Callable[[str], bool], now: float | None = None) -> None:
-        """Drop expired marks and every mark whose id `keep` refuses."""
-        marks = self.unsyncable(account, now=now)
-        kept = {key: ts for key, ts in marks.items() if keep(key)}
-        if kept != clean_unsyncable(self._bucket(account).get("unsyncable")):
-            self._set_unsyncable(account, kept)
-
-    def clear_unsyncable(self, account: str, tresor_id: str) -> None:
-        """Forget the mark of `tresor_id` (a later sync-enable worked)."""
-        self.keep_unsyncable(account, lambda key: key != tresor_id)
-
-    def keep_unsyncable_only_for(self, account: str) -> None:
-        """Forget every other account's marks (an account change)."""
-        self._check_open()
-        current = account_key(account)
-        accounts = self._state["accounts"]
-        for key in list(accounts):
-            if key == current:
-                continue
-            bucket = accounts[key]
-            bucket.pop("unsyncable", None)
             if not bucket:
                 accounts.pop(key)
 

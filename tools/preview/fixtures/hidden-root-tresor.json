@@ -173,12 +173,18 @@
   "recentFiles": [],
   "busy": false,
   "refreshing": false,
-  "lastError": {
-    "messageKey": "error.plugin.tresorHidden",
-    "message": "Tresorit can't sync this tresor on this device. It is hidden from the list.",
-    "detail": "CLICantSyncTresor"
-  },
+  "lastError": null,
   "notice": null,
   "pendingConfirmation": null,
-  "_comment": "Right after Tresorit refused to sync a tresor on this device (T63): its row is gone, the honest message shows once"
+  "_comment": "An unsynced \"Root Tresor\" is in the CLI's list (_cliTresors) but not among the rows; tests/helper/test_snapshot.py checks that the helper turns one into the other",
+  "_cliTresors": [
+    "Documents\t/home/u/Tresorit/Documents\tuser@example.com",
+    "Root Tresor\t-\tuser@example.com",
+    "Photos\t/home/u/Tresorit/Photos\tuser@example.com",
+    "Projects\t/home/u/Tresorit/Projects\tuser@example.com",
+    "Archive\t-\tuser@example.com",
+    "Finance\t-\towner1@example.com",
+    "Shared Team\t-\towner2@example.com",
+    "Old Backups\t-\tuser@example.com"
+  ]
 }

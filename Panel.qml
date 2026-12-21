@@ -107,9 +107,8 @@ Panel {
   // IPC
 
   // v1's requestTresorSync results: not-installed, daemon-stopped,
-  // invalid-target, unchanged, busy, queued, plus cant-sync for a tresor
-  // Tresorit refused to sync on this device (hidden from the list, T63).
-  // A folder that needs confirmation asks in the panel.
+  // invalid-target, unchanged, busy, queued. A folder that needs
+  // confirmation asks in the panel.
   function ipcSync(tresorId, enable) {
     var id = String(tresorId === undefined || tresorId === null ? "" : tresorId)
     if (!tresorit.installed) return "not-installed"
@@ -122,24 +121,10 @@ Panel {
         break
       }
     }
-    if (!row) {
-      var hidden = tresorit.hiddenTresorIds || []
-      return enable && id !== "" && hidden.indexOf(id) !== -1 ? "cant-sync" : "invalid-target"
-    }
+    if (!row) return "invalid-target"
     if ((row.synced === true) === enable) return "unchanged"
     var started = enable ? tresorit.enableSync(id) : tresorit.disableSync(id)
     return started === false ? "busy" : "queued"
-  }
-
-  // Lists hidden tresors again (T63): the way back when Tresorit refused a
-  // tresor by mistake. Returns how many come back to the list ("0", "1", …),
-  // or not-installed, daemon-stopped, signed-out, busy.
-  function ipcShowHidden() {
-    if (!tresorit.installed) return "not-installed"
-    if (!tresorit.running) return "daemon-stopped"
-    if (!tresorit.authenticated) return "signed-out"
-    var count = (tresorit.hiddenTresorIds || []).length
-    return tresorit.showHiddenTresors() === false ? "busy" : String(count)
   }
 
   function ipcDaemon(start) {
@@ -221,7 +206,6 @@ Panel {
     function resume(): string { return root.ipcDaemon(true) }
     function startSync(id: string): string { return root.ipcSync(id, true) }
     function stopSync(id: string): string { return root.ipcSync(id, false) }
-    function showHiddenTresors(): string { return root.ipcShowHidden() }
   }
 
   // ---------------------------------------------------------------------

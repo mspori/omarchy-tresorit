@@ -76,6 +76,13 @@ class SyncCase(unittest.TestCase):
 
     # observing
 
+    def status(self) -> tuple[dict[str, Any], int]:
+        proc = subprocess.run(
+            [sys.executable, "-I", "-B", str(HELPER), "status"],
+            env=self.fake.env, capture_output=True, text=True, timeout=60,
+        )
+        return json.loads(proc.stdout), proc.returncode
+
     def mutations(self) -> list[list[str]]:
         reads = {"status", "tresors", "transfers"}
         return [
@@ -455,10 +462,10 @@ class EnableCliOutcomes(SyncCase):
         old = self.folder("Old")
         new = self.folder("New")
         self.seed({"Shared Projects": str(old)})
-        self.fake.fail("sync --start *", "CLIForbiddenByPolicy")
+        self.fake.fail("sync --start *", "CLICantSyncTresor")
         payload, code = self.enable("Shared Projects", f"--path={new}")
-        self.assert_failed(payload, code, "CLIForbiddenByPolicy")
-        self.assertEqual(payload["error"]["messageKey"], "error.cli.forbiddenByPolicy")
+        self.assert_failed(payload, code, "CLICantSyncTresor")
+        self.assertEqual(payload["error"]["messageKey"], "error.cli.cantSyncTresor")
         self.assertEqual(self.remembered(), {"Shared Projects": str(old)})
         self.assertIsNone(self.synced_path("Shared Projects"))
         self.assertTrue(new.is_dir())  # a folder the user picked is never removed
@@ -469,6 +476,29 @@ class EnableCliOutcomes(SyncCase):
         self.assert_failed(payload, code, "CLIInvalidSyncPath")
         self.assertEqual(self.remembered(), {})
         self.assertFalse((self.home / "Sync").exists())
+
+    def test_refused_default_folder_is_a_plain_error_and_hides_nothing(self) -> None:
+        self.fake.fail("sync --start *", "CLICantSyncTresor")
+        payload, code = self.enable("Shared Projects", root="~/Sync")
+        self.assert_failed(payload, code, "CLICantSyncTresor")
+        self.assertEqual(payload["error"]["messageKey"], "error.cli.cantSyncTresor")
+        self.assertEqual(self.remembered(), {})
+        self.assertFalse((self.home / "Sync").exists())
+        existing = self.folder("Tresorit", "Shared Projects")
+        payload, code = self.enable("Shared Projects")
+        self.assert_failed(payload, code, "CLICantSyncTresor")
+        self.assertTrue(existing.is_dir())  # not created by this call
+        snapshot, _ = self.status()
+        self.assertIn("Shared Projects", [row["id"] for row in snapshot["tresors"]])
+        self.assertEqual(snapshot["hiddenCount"], 0)
+
+    def test_root_tresor_reports_tresorits_own_error(self) -> None:
+        with self.fake.edit() as data:
+            data["tresors"].append({"name": "Root Tresor", "syncPath": None, "owner": ACCOUNT})
+        self.fake.fail("sync --start *", "CLICantSyncTresor")
+        payload, code = self.enable("Root Tresor")
+        self.assert_failed(payload, code, "CLICantSyncTresor")
+        self.assertEqual(self.remembered(), {})
 
     def test_timeout_is_indeterminate_and_keeps_remembered_folder(self) -> None:
         self.fake.delay("sync --start *", 10)

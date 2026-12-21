@@ -17,7 +17,6 @@ fake.delay("stop", 7.5, after=True)        # runs, prints, then sleeps
 fake.delay("stop", 30, ignore_term=True)   # only SIGKILL stops it
 fake.fail(["sync", "--start", "Foo [1]"], "CLIForbiddenByPolicy")  # literal argv key
 fake.respond("status", "Tresorit daemon:\tstarting\n...")  # raw output, exit 0
-fake.cant_sync("Photos")                   # sync --start Photos always fails with CLICantSyncTresor
 fake.materialize_sync_paths()              # scenario folders -> real folders in tmpdir
 fake.run("-p", "status")                   # run the fake directly
 with fake.edit() as state: ...             # locked read-modify-write
@@ -124,7 +123,6 @@ Photos, Shared Projects). The CLI hides it in those states, but `start` or
     {"name": "Projects", "id": "id1",     // id optional, defaults to name
      "syncPath": "/home/u/Tresorit/Projects (id1)",   // null = not synced
      "owner": "user@example.com",
-     "cantSync": false,                   // optional: true = `sync --start` always gives CLICantSyncTresor
      "transfer": {"status": "idle", "filesLeft": 0, "errors": 0}}
   ],
   "activeFiles": [{"tresor": "<id>", "file": "a/b.pdf", "status": "uploading", "progress": "42%"}],
@@ -204,7 +202,7 @@ specific) when both are called.
 | `status` | always works; `Tresorit daemon: unreachable` with `-` everywhere else while stopped (the real CLI's output, T50) or while `"reachable": false`; hides Drive and restriction while signed out |
 | `tresors`, `transfers [--files] [--tresor X]` | need the daemon (`CLIDaemonNotRunning`), then an account (`CLINotLoggedIn`); `--tresor` of an unsynced tresor → `CLITresorNotSynced` (*assumed*) |
 | `start`, `stop` | always succeed, also when already in that state; both clear `reachable`, `start` from stopped sets `daemonStartedAt` |
-| `sync --start X --path P` | `CLIAlreadySynced`; X with `"cantSync": true` (`fake.cant_sync(X)`) → `CLICantSyncTresor` for any P, like the real CLI with a tresor it won't sync on this device; P missing, relative, not a directory, not writable or overlapping Drive → `CLIInvalidSyncPath`; P overlapping another synced tresor → `CLICantSyncTresor`; no `--path` → `CLIInvalidSyncPath` (*assumed*) |
+| `sync --start X --path P` | `CLIAlreadySynced`; P missing, relative, not a directory, not writable or overlapping Drive → `CLIInvalidSyncPath`; P overlapping another synced tresor → `CLICantSyncTresor`; no `--path` → `CLIInvalidSyncPath` (*assumed*) |
 | `sync --stop X` | not synced → `CLITresorNotSynced`; drops its active files |
 | `logout [--unlink]` | `--unlink` also clears every `syncPath` and sets `unlinked`; `--wipe` is refused with exit 2 |
 | `login --email E --password-on-stdin [--totp T]`, `login --sso` | need the daemon; `CLIAlreadyLoggedIn`; reads the password line, then the 2FA line if needed; sets the account |

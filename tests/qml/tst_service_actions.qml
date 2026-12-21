@@ -428,43 +428,6 @@ TestCase {
     })
   }
 
-  // T63: Tresorit refused the tresor on this device. The helper now hides
-  // it, so the Service fetches a snapshot at once; the honest message stays.
-  function test_hidden_tresor_refusal_refreshes_and_keeps_message(done) {
-    var log = newLog()
-    makeService({ helperCommand: fake(log, { status: "idle.json", "sync-enable": "envelope-hidden.json" }) })
-    waitFor(loaded, done, function () {
-      service.enableSync("Photos")
-      waitFor(function () { return idle() && service.lastError !== null }, done, function () {
-        Assert.equal(service.lastError.messageKey, "error.plugin.tresorHidden")
-        Assert.equal(service.lastError.message,
-                     "Tresorit can't sync this tresor on this device. It is hidden from the list.")
-        Assert.equal(row("Photos").pending, "")
-        waitFor(function () { return idle() }, done, function () {
-          readLog(log, done, function (runs) {
-            var cmds = commands(runs)
-            var at = cmds.indexOf("sync-enable")
-            Assert.ok(at >= 0, "sync-enable ran")
-            Assert.equal(cmds[at + 1], "status", "a snapshot right after the refusal: " + JSON.stringify(cmds))
-            Assert.equal(service.lastError.messageKey, "error.plugin.tresorHidden", "the snapshot keeps the message")
-            done()
-          })
-        })
-      })
-    })
-  }
-
-  function test_hidden_ids_from_snapshot(done) {
-    var log = newLog()
-    makeService({ helperCommand: fake(log, { status: "idle-hidden.json" }) })
-    waitFor(loaded, done, function () {
-      Assert.deepEqual(service.hiddenTresorIds, ["Root Tresor"])
-      Assert.equal(row("Root Tresor"), null, "never a row")
-      Assert.equal(service.totals.tresorCount, 2)
-      done()
-    })
-  }
-
   function test_disable_failure_clears_pending(done) {
     var log = newLog()
     makeService({ helperCommand: fake(log, { status: "idle.json", "sync-disable": "envelope-failed.json" },

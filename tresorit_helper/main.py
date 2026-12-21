@@ -98,7 +98,6 @@ class Command:
     help: str = ""
     tresor_id: bool = False
     interactive: bool = False
-    tresor_id_optional: bool = False
 
 
 @dataclass(frozen=True)
@@ -139,7 +138,6 @@ def register(
     help: str = "",
     tresor_id: bool = False,
     interactive: bool = False,
-    tresor_id_optional: bool = False,
 ) -> Command:
     """Add a command. Registering a name twice is a programming error.
 
@@ -147,14 +145,11 @@ def register(
     command line and gets the id as `args.tresor_id`; without it, `--` is a
     usage error. With `interactive=True` the handler writes plain text to the
     real stdout and returns an `int` exit code (see the module docstring).
-    With `tresor_id_optional=True` (implies `tresor_id`) the `-- <id>` may
-    be left out, and `args.tresor_id` is then None.
     """
     if name in _COMMANDS:
         raise ValueError(f"command {name!r} is already registered")
     command = Command(
-        name, configure_parser, handler, requires_cli, hidden, help,
-        tresor_id or tresor_id_optional, interactive, tresor_id_optional,
+        name, configure_parser, handler, requires_cli, hidden, help, tresor_id, interactive,
     )
     _COMMANDS[name] = command
     return command
@@ -356,9 +351,6 @@ def _check_tresor_id(command: Command, tail: list[str] | None, args: argparse.Na
             raise _UsageError(prefix + "takes no tresor id (unexpected '--')")
         return
     if tail is None:
-        if command.tresor_id_optional:
-            args.tresor_id = None
-            return
         raise _UsageError(prefix + "the tresor id must come last, after '--'")
     if len(tail) != 1:
         raise _UsageError(prefix + f"expected exactly one tresor id after '--', got {len(tail)}")

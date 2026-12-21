@@ -45,7 +45,6 @@ TOP_LEVEL: dict[str, Any] = {
     "daemonProcess": (bool, type(None)),
     "tresorsLoading": bool,
     "hiddenCount": int,
-    "hiddenTresorIds": list,
     "error": (dict, type(None)),
 }
 TRESOR = {
@@ -127,7 +126,7 @@ class SchemaChecker(unittest.TestCase):
             }],
             "totals": {"filesLeft": 0, "errors": 0, "syncedCount": 1, "tresorCount": 1},
             "activeFiles": [], "daemonProcess": True, "tresorsLoading": False,
-            "hiddenCount": 0, "hiddenTresorIds": [], "error": None,
+            "hiddenCount": 0, "error": None,
         }
         self.assertEqual(schema_problems(example), [])
         example["tresors"][0]["transfer"]["filesLeft"] = True
@@ -538,6 +537,62 @@ class Names(StatusCase):
         self.assertEqual(image["syncPath"], "/home/u/Tresorit/<img src=x>")
         self.assertEqual(image["transfer"], {"status": "syncing", "filesLeft": 1, "errors": 0})
         self.assertEqual(payload["phase"], "syncing")
+
+
+class RootTresor(StatusCase):
+    """An unsynced "Root Tresor" is hidden, by name only; a synced one never is."""
+
+    def listed(self, *lines: str) -> tuple[list[str], int]:
+        self.fake.respond("tresors", "".join(line + "\n" for line in lines))
+        payload = self.status()
+        ids = [row["id"] for row in payload["tresors"]]
+        self.assertEqual(payload["totals"]["tresorCount"], len(ids))
+        self.assertEqual(payload["totals"]["syncedCount"], sum(row["synced"] for row in payload["tresors"]))
+        return ids, payload["hiddenCount"]
+
+    def test_unsynced_is_left_out(self) -> None:
+        self.assertEqual(
+            self.listed("Documents\t/home/u/a\tuser@example.com", "Root Tresor\t-\tuser@example.com"),
+            (["Documents"], 1),
+        )
+
+    def test_padded_name_is_trimmed(self) -> None:
+        self.assertEqual(self.listed(" Root Tresor \t-\tuser@example.com"), ([], 1))
+
+    def test_synced_is_shown(self) -> None:
+        self.assertEqual(self.listed("Root Tresor\t/home/u/r\tuser@example.com"), (["Root Tresor"], 0))
+
+    def test_other_names_are_shown(self) -> None:
+        names = ["root tresor", "Root Tresor 2", "My Root Tresor", "Root  Tresor", "Root Tresor (old)"]
+        self.assertEqual(self.listed(*(f"{name}\t-\tuser@example.com" for name in names)), (names, 0))
+
+    def test_two_with_that_name(self) -> None:
+        self.assertEqual(
+            self.listed("Root Tresor (id1)\t-\tuser@example.com", "Root Tresor (id2)\t-\tuser@example.com"),
+            ([], 2),
+        )
+        self.assertEqual(
+            self.listed("Root Tresor (id1)\t/home/u/r\tuser@example.com", "Root Tresor (id2)\t-\tuser@example.com"),
+            (["id1"], 1),
+        )
+        self.assertEqual(
+            self.listed("Root Tresor\t/home/u/r\tuser@example.com", "Root Tresor\t-\tuser@example.com"),
+            (["Root Tresor"], 1),
+        )
+
+    def test_preview_fixture_is_what_the_helper_makes_of_its_cli_list(self) -> None:
+        file = ROOT / "tools" / "preview" / "fixtures" / "hidden-root-tresor.json"
+        fixture = json.loads(file.read_text(encoding="utf-8"))
+        self.assertIn("Root Tresor\t-\tuser@example.com", fixture["_cliTresors"])
+        self.fake.respond("tresors", "".join(line + "\n" for line in fixture["_cliTresors"]))
+        payload = self.status()
+        keys = ("id", "name", "rawName", "owner", "synced", "syncPath")
+        self.assertEqual(
+            [{key: row[key] for key in keys} for row in payload["tresors"]],
+            [{key: row[key] for key in keys} for row in fixture["tresors"]],
+        )
+        self.assertEqual(payload["totals"], fixture["totals"])
+        self.assertEqual(payload["hiddenCount"], 1)
 
 
 class LinkedFolders(StatusCase):

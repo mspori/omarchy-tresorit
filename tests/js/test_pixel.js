@@ -39,6 +39,10 @@ for (const [iconSize, maxWidth, w, h, dpr, expected] of sizes) {
 // A bad DPR falls back to 1.
 assert.equal(Pixel.devicePixelSize(12, 12, 6, 6, 0), 2)
 
+// deviceHeight: whole device pixels in a box.
+for (const [iconSize, dpr, expected] of [[11, 2, 22], [12, 1.25, 15], [12, 7 / 6, 14], [11, 1.25, 13], [11, 0, 11], [NaN, 1, 0], [0, 1, 0]])
+  assert.equal(Pixel.deviceHeight(iconSize, dpr), expected, `deviceHeight ${iconSize} at ${dpr}`)
+
 // snap lands scene coordinates on the device grid.
 for (const dpr of [1, 1.25, 1.5, 2, 3]) {
   for (const origin of [0, 5.5, 2.3, 11.25]) {

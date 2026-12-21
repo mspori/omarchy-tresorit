@@ -55,7 +55,7 @@ TestCase {
     var sizes = ["small", "large"]
     for (var i = 0; i < sizes.length; i++) {
       var size = sizes[i]
-      var icon = make({ size: size, foreground: fg, urgent: urgent, frameInterval: 0 })
+      var icon = make({ size: size, iconSize: size === "large" ? 24 : 12, foreground: fg, urgent: urgent, frameInterval: 0 })
       Assert.deepEqual(icon.bitmap, size === "large" ? Icons.LOGO_LARGE : Icons.LOGO_SMALL, size + " logo")
       for (var j = 0; j < Icons.STATUSES.length; j++) {
         var status = Icons.STATUSES[j]
@@ -72,6 +72,25 @@ TestCase {
       }
       icon.destroy()
     }
+  }
+
+  function test_logo_height_follows_box_and_ratio() {
+    var icon = make({ iconSize: 11, devicePixelRatio: 1 })
+    Assert.equal(icon.bitmap.length, 11, "11 px box: 11 rows")
+    Assert.equal(icon.devicePixelSize, 1)
+    // The bar moving to a screen with another scale.
+    icon.devicePixelRatio = 2
+    Assert.equal(icon.bitmap.length, 11, "ratio 2: still 11 rows")
+    Assert.equal(icon.devicePixelSize, 2, "at 2 device pixels each")
+    icon.devicePixelRatio = 1.5
+    Assert.equal(icon.bitmap.length, 16, "ratio 1.5: 16 rows")
+    Assert.equal(icon.devicePixelSize, 1)
+    icon.size = "large"
+    icon.iconSize = 22
+    icon.devicePixelRatio = 2
+    Assert.equal(icon.bitmap.length, 22, "large, 22 px box")
+    Assert.equal(icon.devicePixelSize, 2)
+    icon.destroy()
   }
 
   function test_unknown_status_and_size() {

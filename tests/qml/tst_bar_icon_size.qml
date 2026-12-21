@@ -193,7 +193,9 @@ TestCase {
       slot.y = 4 + c[2]
       setFontSize(c[0], done, function () {
         var label = "box " + Style.bar.iconSize + " ratio " + c[1] + " origin " + c[2] + ": "
-        if (icon.parent.scale !== 1) problems.push(label + "the bar scales it by " + icon.parent.scale.toFixed(3))
+        // The bar divides its icon size by the measured size, so an exact fit
+        // can come out a hair off 1; far too little to move a pixel.
+        if (Math.abs(icon.parent.scale - 1) > 1e-4) problems.push(label + "the bar scales it by " + icon.parent.scale.toFixed(3))
         var height = checkHeight(icon, Style.bar.iconSize)
         if (height) problems.push(label + height)
         if (c[1] !== Math.round(c[1])) { next(); return }

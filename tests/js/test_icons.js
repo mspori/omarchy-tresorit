@@ -3,7 +3,7 @@ const Pixel = require("../../ui/Pixel.js")
 const Icons = require("../../ui/icons.js")
 
 // [name, bitmap, width, height, outline thickness on the vertical sides]
-const widths = { 10: 9, 11: 10, 12: 11, 13: 11, 14: 12, 15: 13, 16: 14, 22: 21, 24: 23 }
+const widths = { 10: 9, 11: 11, 12: 11, 13: 11, 14: 12, 15: 13, 16: 14, 22: 21, 24: 23 }
 const logos = []
 for (const [size, thickness] of [["small", 2], ["large", 3]])
   for (const logo of Icons.LOGOS[size])

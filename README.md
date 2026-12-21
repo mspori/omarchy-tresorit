@@ -1,31 +1,38 @@
 # Tresorit for Omarchy
 
-An unofficial Omarchy plugin for controlling the Tresorit Linux client. It
-brings daemon status, transfer activity, selective folder sync, and CLI login
-into a panel modelled after Omarchy's built-in Dropbox widget.
+An unofficial Omarchy plugin for the Tresorit Linux client. It puts Tresorit in
+the bar: you see at a glance whether your files are in sync, choose which
+tresors sync to this computer, and check what synced last.
 
 This project is not affiliated with or endorsed by Tresorit.
 
+![The Tresors tab and the Activity tab of the panel](preview.png)
+
 ## Features
 
-- Shows whether Tresorit is installed, running, authenticated, or restricted.
-- Displays per-tresor transfer progress, sync errors, and active files.
-- Keeps a private, bounded history of files whose completion it observed.
-- Opens locally available tresors and files from the panel.
-- Starts and stops the Tresorit daemon or individual tresor syncs.
-- Chooses, changes, remembers, and forgets local sync folders with safety checks.
-- Signs in from a terminal with password/TOTP or SSO.
-- Supports mouse, keyboard, and Omarchy Shell IPC controls.
+- A bar icon that shows whether Tresorit is up to date, syncing, paused,
+  signed out or has a problem.
+- A list of all your tresors, each with a switch to sync it to this computer.
+- A default sync folder per tresor in `~/Tresorit`, or a folder you choose.
+- An Activity tab with the files that are syncing now and the ones that
+  synced last.
+- Pause and resume all syncing with one switch.
+- Sign in from a terminal with email and password or with single sign-on.
+- Sign out, unlink this device, or open the Tresorit app from the panel.
+- Desktop notifications when files can't sync, your account is restricted or
+  you get signed out.
+- Mouse, keyboard and script control.
 
 ## Requirements
 
-- Omarchy (tested with Omarchy 4.0).
-- [Tresorit for Linux](https://tresorit.com/download/linux) and its
-  `tresorit-cli`. The plugin searches `PATH` and Tresorit's default install path,
-  `~/.local/share/tresorit/tresorit-cli`.
-- Python 3, Zenity, and `xdg-open` (included with Omarchy by default).
+- Omarchy (tested with Omarchy 4.6).
+- [Tresorit for Linux](https://tresorit.com/download/linux) with its
+  `tresorit-cli`. The plugin looks for it in `PATH` and in Tresorit's default
+  install folder, `~/.local/share/tresorit/tresorit-cli`.
+- Python 3, Zenity, `xdg-open`, `uwsm-app` and `xdg-terminal-exec`. Omarchy
+  includes all of them.
 
-Tresorit documents its Linux CLI, dependencies, and commands in its
+Tresorit describes its command line in the
 [Linux CLI guide](https://support.tresorit.com/hc/en-us/articles/360009330614-Using-Tresorit-CLI-for-Linux).
 
 ## Installation
@@ -37,7 +44,7 @@ omarchy plugin add https://github.com/mspori/omarchy-tresorit.git --enable
 ```
 
 Omarchy asks for confirmation because shell plugins run as unsandboxed user
-code. Review the code before enabling it.
+code. Review the code before you enable it.
 
 Update or remove it later with:
 
@@ -46,113 +53,179 @@ omarchy plugin update mspori.tresorit
 omarchy plugin remove mspori.tresorit
 ```
 
+After an update, run `omarchy restart shell` so the shell loads the new code.
+
 ## Usage
+
+Left-click the bar icon to open or close the panel. Right-click it to refresh.
+
+### The panel
 
 | Control | Action |
 |---|---|
-| Left-click the bar icon | Open or close the panel |
-| Right-click the bar icon | Refresh status |
-| Header switch | Start or stop the Tresorit daemon |
-| Tresor row | Open its local folder, or choose one if none is usable |
-| Folder button | Choose or change the local sync folder |
+| Header switch | Pause or resume all syncing |
 | Tresor switch | Start or stop syncing that tresor |
-| Forget button | Forget a stopped tresor's remembered folder |
-| File row | Open the local file when it can be resolved safely |
+| Name of a synced tresor | Open its folder |
+| Change folder icon | Move a synced tresor to another folder |
+| Forget folder icon | Forget the remembered folder of a tresor that stopped syncing |
+| File in the Activity tab | Open the file |
+| Folder icon next to a file | Show the file in the file manager |
+| Open Tresorit | Open the Tresorit app |
+| Sign out | Sign out of Tresorit on this computer |
+| Unlink device | Remove this computer from your Tresorit account |
 
-The **Tresors** tab groups folders by local sync state. The **Files** tab lists
-active transfers and recently observed completions.
+The **Tresors** tab lists synced tresors first and the others under Available.
+The **Activity** tab lists the files that are syncing now and, under Recent,
+the files that synced last.
 
-Keyboard controls while the panel is open:
+### Turning on a tresor
+
+When you turn on a tresor that was never synced on this computer, the plugin
+asks where it should sync. **Use default** syncs it to a folder named after
+the tresor in `~/Tresorit`. **Choose a folder** opens a folder chooser. Pick
+the folder the files should go into, not the folder that contains it.
+
+A tresor that synced before remembers its folder. Its switch syncs it to that
+folder again in one click.
+
+### Keyboard
 
 | Key | Action |
 |---|---|
-| Arrow keys | Move through the header, tabs, and rows |
-| Enter | Activate the selected control or row |
-| `S` | Start or stop the selected tresor sync |
-| `F` | Choose or change the selected tresor's local folder |
-| Delete | Forget the selected stopped tresor's linked folder |
-| `R` | Refresh status |
-| `L` | Open CLI login when signed out |
+| Arrow keys | Move through the panel |
+| Space | Turn sync on or off for the selected tresor |
+| Enter | Open the selected folder or file, or press the selected button |
+| `C` | Change the folder of the selected synced tresor |
+| `F` | Forget the remembered folder of the selected tresor |
+| `R` | Refresh |
 | Escape | Close the panel |
 
-The daemon switch interrupts every Tresorit sync. It is
-separate from the per-tresor switches.
+Once you use the keyboard, a line above the footer lists the keys for the
+selected row.
 
-### Sync-folder safety
+### Scripts
 
-Tresorit requires an explicit local folder when sync is enabled; the plugin
-never guesses one. Before passing a folder to Tresorit, it verifies that the
-folder exists, is writable, and does not overlap:
+The plugin answers these calls:
 
-- the filesystem root or the home folder itself;
-- Tresorit Drive;
-- another synced tresor; or
-- a folder remembered for another tresor.
+```bash
+omarchy-shell mspori.tresorit toggle        # also: open, close
+omarchy-shell mspori.tresorit refresh
+omarchy-shell mspori.tresorit status        # one line of text
+omarchy-shell mspori.tresorit statusJson    # the full state as JSON
+omarchy-shell mspori.tresorit pause         # also: resume
+omarchy-shell mspori.tresorit startSync <tresor id>
+omarchy-shell mspori.tresorit stopSync <tresor id>
+```
 
-Changing a sync folder stops the current sync and starts it at the new
-destination. If the new start fails, the plugin restores the former selection
-and attempts to restart it. A timeout is treated as indeterminate and does not
-launch a competing rollback. The plugin does not move or delete the old local
-folder; existing content in the new folder may be merged and uploaded by
-Tresorit, so the destination is always shown for confirmation first.
-
-The forget action only removes the plugin's remembered link. It never deletes
-local or cloud files.
-
-### File activity and history
-
-Tresorit's CLI reports files only while it is processing them; it provides no
-completed-file history or completion timestamps. The plugin records a file as
-completed when it disappears from a later successful poll while its tresor
-remains healthy and synced. The displayed time is when completion was observed,
-not necessarily when the transfer actually finished. Transfers completed while
-the plugin was not polling may be absent.
+`statusJson` lists the tresors with their ids.
 
 ## Settings
 
-Configure the widget in **Setup › Plugins** or in its entry in
+Change the settings in **Setup › Plugins** or in the plugin's entry in
 `~/.config/omarchy/shell.json`.
 
 | Setting | Default | Range | Purpose |
 |---|---:|---:|---|
-| `refreshIntervalSec` | 30 seconds | 10–3600 | General status polling interval |
-| `fileHistoryLimit` | 50 files | 10–200 | Maximum observed completions retained |
+| `refreshIntervalSec` | 30 | 10–3600 | How often Tresorit's status is checked, in seconds |
+| `syncRoot` | empty | | Folder that new tresors sync into. Empty means `~/Tresorit` |
+| `notifications` | on | | Show desktop notifications |
+| `recentFilesLimit` | 25 | 10–100 | How many files the Activity tab lists under Recent |
 
-While the Files tab is open, active file details are polled every two seconds.
+While the Activity tab is open, the files that are syncing are checked every
+two seconds.
+
+## Good to know
+
+### Sync-folder safety
+
+Before the plugin hands a folder to Tresorit, it checks that the folder is
+writable and that it is not:
+
+- the filesystem root or your home folder itself;
+- inside a mounted Tresorit Drive;
+- inside or around the folder of another synced tresor; or
+- the folder remembered for another tresor.
+
+If the folder you sync into already has files, the plugin asks first. Tresorit
+then merges them and uploads the files that are already there.
+
+Changing the folder of a synced tresor stops the sync and starts it in the new
+folder. The plugin does not move or delete the old folder. If the new start
+fails, the plugin goes back to the old folder.
+
+Forgetting a folder only removes the plugin's memory of it. It never deletes
+files, on this computer or in Tresorit.
+
+### Recent files
+
+Tresorit's command line shows files only while it is transferring them. It
+has no history. The plugin builds the Recent list in two ways:
+
+- While the Activity tab is open, it remembers the files it saw transferring
+  and lists them as synced once they are done.
+- It fills the rest of the list from the synced folders, newest first, by the
+  time a file changed or arrived on disk.
+
+### Tresors that are left out
+
+The tresor that Tresorit names "Root Tresor" is not listed while it is not
+synced, because Tresorit refuses to sync it to a computer.
+
+Tresorit Drive is not part of the plugin.
 
 ## Local data and privacy
 
-The plugin talks only to the locally installed `tresorit-cli`; it makes no
-network requests of its own. Login credentials are handled by Tresorit's CLI,
-and the plugin does not store them.
+The plugin talks only to the `tresorit-cli` installed on your computer. It
+makes no network requests of its own. Your password and codes go straight to
+Tresorit's command line in a terminal window. The plugin does not see or store
+them.
 
-Remembered sync folders and observed file activity are stored in:
+The plugin keeps its own data in one file:
 
 ```text
-${XDG_STATE_HOME:-~/.local/state}/omarchy/mspori.tresorit/sync-paths.json
+${XDG_STATE_HOME:-~/.local/state}/omarchy/mspori.tresorit/state.json
 ```
 
-The directory is created with mode `0700` and the file with mode `0600`. It
-contains local folder paths, tresor and file names, observation timestamps, and
-a SHA-256 account identifier—but not the account address in clear text. Data is
-scoped by account and tresor identifier.
+The folder is private to your user (mode `0700`), and so is the file
+(`0600`). It holds, per account:
 
-CLI output can contain account addresses, tresor names, owners, and local paths.
-Please redact it before opening a bug report.
+- the folder remembered for each tresor;
+- the names of your tresors;
+- the paths of up to 50 files that synced last, with the time they synced;
+- the names of up to 200 files that were transferring when last checked.
+
+The account is stored as a SHA-256 hash, not as your email address. The sync
+history of a tresor is removed when the tresor stops syncing. All of an
+account's history is removed when you sign out, unlink the device or sign in
+with another account.
+
+If you used version 1, its file `sync-paths.json` is read once. It stays next
+to the new file under the name `sync-paths.json.migrated-<date>` as a backup.
+You can delete it.
+
+Output from `tresorit-cli` can contain email addresses, tresor names and local
+paths. Remove them before you paste it into a bug report.
 
 ## Troubleshooting
 
-- **CLI not installed:** confirm that
-  `~/.local/share/tresorit/tresorit-cli status` works. If Tresorit is installed
-  elsewhere, add its directory to `PATH` or set `TRESORIT_CLI` before starting
-  Omarchy Shell.
-- **Plugin missing from the bar:** run `omarchy plugin list`, enable it with
-  `omarchy plugin enable mspori.tresorit --section right`, then run
-  `omarchy restart shell` if needed.
-- **A folder is rejected:** use a dedicated, writable directory that does not
-  contain, or sit inside, another Tresorit sync location.
-- **Status is stale after a command:** use right-click or `R` to refresh. Some
-  Tresorit operations continue after the CLI call returns or times out.
+- **"Tresorit isn't installed":** check that
+  `~/.local/share/tresorit/tresorit-cli status` works. If Tresorit is
+  installed somewhere else, add its folder to `PATH` or set `TRESORIT_CLI` to
+  the full path of `tresorit-cli` before the shell starts.
+- **The plugin is missing from the bar:** run `omarchy plugin list`, enable
+  it with `omarchy plugin enable mspori.tresorit --section right`, then run
+  `omarchy restart shell`.
+- **The panel looks the same after an update:** run `omarchy restart shell`.
+- **"Tresorit is paused":** turn on the switch in the header.
+- **"Can't reach Tresorit":** choose Start Tresorit or Try again in the panel.
+- **A folder is refused:** use a writable folder of its own that is not
+  inside another synced tresor's folder and does not contain one.
+
+## Development
+
+`tools/check.sh` runs all tests and checks. `tools/preview-all.sh` renders the
+panel in every state without a Tresorit account. `docs/architecture.md`
+describes how the plugin is built.
 
 ## License
 
@@ -163,5 +236,5 @@ respective owners.
 
 ## Development disclosure
 
-This plugin was built largely with OpenAI Codex under human direction, review,
-and testing.
+This plugin was built largely with AI coding agents under human direction,
+review and testing: version 2 with Claude Code, version 1 with OpenAI Codex.
